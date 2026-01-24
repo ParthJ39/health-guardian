@@ -1,0 +1,178 @@
+{
+  "patient": {
+    "id": "PAT001",
+    "name": "Robert Chen",
+    "age": 68,
+    "gender": "Male",
+    "created_at": "2020-01-15T00:00:00",
+    "emergency_contact": "+1-555-0123",
+    "conditions": [
+      {
+        "name": "Hypertension",
+        "icd10_code": "I10",
+        "diagnosed_date": "2020-03-15T00:00:00",
+        "severity": "moderate",
+        "notes": "Controlled with medication"
+      },
+      {
+        "name": "Type 2 Diabetes",
+        "icd10_code": "E11",
+        "diagnosed_date": "2019-08-22T00:00:00",
+        "severity": "controlled",
+        "notes": "A1C at 6.8%, well managed"
+      }
+    ],
+    "medications": [
+      {
+        "name": "Lisinopril",
+        "generic_name": "Lisinopril",
+        "dosage": "10mg",
+        "frequency": "Once daily",
+        "route": "oral",
+        "time_schedule": ["08:00"],
+        "start_date": "2020-03-15T00:00:00",
+        "purpose": "Blood pressure control",
+        "prescribing_doctor": "Dr. Sarah Smith"
+      },
+      {
+        "name": "Metformin",
+        "generic_name": "Metformin HCL",
+        "dosage": "500mg",
+        "frequency": "Twice daily",
+        "route": "oral",
+        "time_schedule": ["08:00", "20:00"],
+        "start_date": "2019-08-22T00:00:00",
+        "purpose": "Blood sugar control",
+        "prescribing_doctor": "Dr. Sarah Smith"
+      },
+      {
+        "name": "Aspirin",
+        "generic_name": "Acetylsalicylic acid",
+        "dosage": "81mg",
+        "frequency": "Once daily",
+        "route": "oral",
+        "time_schedule": ["08:00"],
+        "start_date": "2021-06-10T00:00:00",
+        "purpose": "Heart protection",
+        "prescribing_doctor": "Dr. Sarah Smith"
+      }
+    ],
+    "historical_symptoms": [
+      {
+        "name": "dizziness",
+        "severity": "moderate",
+        "timestamp": "2026-01-20T09:30:00",
+        "duration": "2 hours",
+        "description": "Felt lightheaded after morning medication",
+        "context": "after taking medication",
+        "related_medication": "Lisinopril"
+      },
+      {
+        "name": "headache",
+        "severity": "mild",
+        "timestamp": "2026-01-18T14:00:00",
+        "duration": "3 hours",
+        "description": "Mild headache on left side",
+        "context": "afternoon",
+        "related_medication": null
+      },
+      {
+        "name": "nausea",
+        "severity": "mild",
+        "timestamp": "2026-01-15T08:45:00",
+        "duration": "1 hour",
+        "description": "Slight nausea after breakfast",
+        "context": "after taking medication",
+        "related_medication": "Metformin"
+      },
+      {
+        "name": "dizziness",
+        "severity": "moderate",
+        "timestamp": "2026-01-12T09:15:00",
+        "duration": "1.5 hours",
+        "description": "Dizzy when standing up",
+        "context": "after taking medication",
+        "related_medication": "Lisinopril"
+      },
+      {
+        "name": "fatigue",
+        "severity": "mild",
+        "timestamp": "2026-01-10T16:00:00",
+        "duration": "rest of day",
+        "description": "Feeling tired and low energy",
+        "context": "general",
+        "related_medication": null
+      }
+    ],
+    "historical_events": [
+      {
+        "type": "doctor_visit",
+        "timestamp": "2026-01-15T10:00:00",
+        "description": "Routine checkup - BP 138/85, A1C 6.8%",
+        "alert_level": "low",
+        "metadata": {
+          "doctor": "Dr. Sarah Smith",
+          "measurements": {
+            "blood_pressure": "138/85",
+            "a1c": "6.8",
+            "weight": "180 lbs"
+          },
+          "notes": "Continue current medications, doing well"
+        }
+      },
+      {
+        "type": "medication_missed",
+        "timestamp": "2026-01-18T20:00:00",
+        "description": "Missed Metformin evening dose",
+        "alert_level": "medium",
+        "metadata": {
+          "medication_name": "Metformin",
+          "scheduled_time": "20:00",
+          "reason": "Forgot"
+        }
+      },
+      {
+        "type": "measurement",
+        "timestamp": "2026-01-20T08:00:00",
+        "description": "Blood pressure reading: 145/88",
+        "alert_level": "medium",
+        "metadata": {
+          "type": "blood_pressure",
+          "value": "145/88",
+          "unit": "mmHg",
+          "notes": "Slightly elevated"
+        }
+      },
+      {
+        "type": "medication_taken",
+        "timestamp": "2026-01-22T08:05:00",
+        "description": "Took morning medications",
+        "alert_level": "low",
+        "metadata": {
+          "medications": ["Lisinopril", "Metformin", "Aspirin"],
+          "on_time": true
+        }
+      }
+    ],
+    "adherence_history": {
+      "Lisinopril": {
+        "total_doses": 30,
+        "taken": 27,
+        "missed": 3,
+        "adherence_rate": 0.9
+      },
+      "Metformin": {
+        "total_doses": 60,
+        "taken": 54,
+        "missed": 6,
+        "adherence_rate": 0.9
+      },
+      "Aspirin": {
+        "total_doses": 30,
+        "taken": 29,
+        "missed": 1,
+        "adherence_rate": 0.97
+      }
+    }
+  }
+}
