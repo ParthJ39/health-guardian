@@ -14,7 +14,7 @@ class Settings(BaseSettings):
     
     # Google Gemini API
     google_api_key: str = os.getenv("GOOGLE_API_KEY")
-    gemini_model: str = os.getenv("GEMINI_MODEL", "gemini-1.5-flash")
+    gemini_model: str = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
     
     # Neo4j Configuration
     neo4j_uri: str = os.getenv("NEO4J_URI")
