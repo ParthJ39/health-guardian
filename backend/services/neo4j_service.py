@@ -6,7 +6,7 @@ Handles all graph database operations using Cypher queries.
 from neo4j import GraphDatabase, Driver
 from typing import Dict, Any, List, Optional
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from backend.config import get_settings
 
 # Configure logging
@@ -398,29 +398,63 @@ class Neo4jService:
         query = """
         MATCH (p:Patient {id: $patient_id})
         OPTIONAL MATCH (p)-[:EXPERIENCED]->(s:Symptom)
-        WHERE s.timestamp >= datetime() - duration({days: $days})
         OPTIONAL MATCH (p)-[:HAS_EVENT]->(e:Event)
-        WHERE e.timestamp >= datetime() - duration({days: $days})
         RETURN 
             collect(DISTINCT {type: 'symptom', data: s, timestamp: s.timestamp}) +
             collect(DISTINCT {type: 'event', data: e, timestamp: e.timestamp}) as timeline
         """
         
         with self.driver.session() as session:
-            result = session.run(query, patient_id=patient_id, days=days)
+            result = session.run(query, patient_id=patient_id)
             record = result.single()
             
             if record:
                 timeline = []
+                cutoff_date = datetime.now(timezone.utc) - timedelta(days=days)
+                
                 for item in record['timeline']:
                     if item['data']:
-                        # Serialize each item completely
-                        serialized_item = {
-                            'type': item['type'],
-                            'timestamp': item['timestamp'],
-                            'data': dict(item['data']) if item['data'] else {}
-                        }
-                        timeline.append(serialized_item)
+                        # Parse timestamp
+                        ts_str = item.get('timestamp')
+                        try:
+                            if ts_str:
+                                # Handle Neo4j DateTime object or string with nanoseconds
+                                ts_string = str(ts_str).replace('Z', '+00:00')
+                                # Fix nanoseconds (python only supports 6 digits for microseconds)
+                                if '.' in ts_string:
+                                    main_part, frac_part = ts_string.split('.')
+                                    # Split fraction from timezone if present
+                                    if '+' in frac_part:
+                                        frac, tz = frac_part.split('+')
+                                        tz = '+' + tz
+                                    elif '-' in frac_part and len(frac_part.split('-')) > 1:
+                                        # This is tricky with negative timezone, assume +00:00 for now if complex
+                                        parts = frac_part.split('-')
+                                        frac = parts[0]
+                                        tz = '-' + '-'.join(parts[1:])
+                                    else:
+                                        frac = frac_part
+                                        tz = ''
+                                        
+                                    # Truncate to 6 digits
+                                    frac = frac[:6]
+                                    ts_string = f"{main_part}.{frac}{tz}"
+                                    
+                                item_date = datetime.fromisoformat(ts_string)
+                                
+                                # Filter
+                                if item_date >= cutoff_date:
+                                    # Serialize each item completely
+                                    serialized_item = {
+                                        'type': item['type'],
+                                        'timestamp': str(ts_str),
+                                        'data': dict(item['data']) if item['data'] else {}
+                                    }
+                                    timeline.append(serialized_item)
+                        except Exception as e:
+                            # Log parsing error but verify other items
+                            print(f"Error parsing timestamp {ts_str}: {e}")
+                            continue
                 
                 # Sort by timestamp (use .get() to handle missing timestamps)
                 timeline.sort(key=lambda x: x.get('timestamp', ''), reverse=True)

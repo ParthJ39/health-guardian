@@ -75,8 +75,99 @@ with chat_container:
                     if context.get('potential_side_effects'):
                         st.warning("⚠️ Potential side effect detected")
 
-# Chat input
-user_input = st.chat_input("Type your message here...")
+# Audio Input
+audio_value = st.audio_input("🎤 Record voice note")
+
+if audio_value:
+    # Use hash of bytes to detect if it's the same audio file
+    audio_bytes = audio_value.getvalue()
+    import hashlib
+    audio_hash = hashlib.md5(audio_bytes).hexdigest()
+    
+    # Check if we already processed this audio to prevent loop
+    if 'last_audio_hash' not in st.session_state or st.session_state.last_audio_hash != audio_hash:
+        st.session_state.last_audio_hash = audio_hash
+        
+        with st.chat_message("user", avatar="👤"):
+            st.write("🎤 *Transcribing...*")
+            
+        try:
+            # Prepare files
+            files = {"file": ("voice_note.wav", audio_bytes, "audio/wav")}
+            
+            response = requests.post(
+                "http://localhost:8000/api/transcribe",
+                files=files,
+                timeout=30
+            )
+            
+            if response.status_code == 200:
+                result = response.json()
+                transcription = result.get('text', '')
+                
+                # Set the transcription to session state to populate the input box
+                # We use a specific key that we'll use as 'key' in chat_input doesn't work for default value easily
+                # actually st.chat_input doesn't support 'value'. We might need a text_area or hack it.
+                # Standard st.chat_input DOES NOT support default value. 
+                # Strategy: Use a text area for editing OR just display it and ask to confirm.
+                # BETTER UX: Use a regular text_input/area for the "Edit & Send" phase if voice is used.
+                
+                st.session_state.voice_draft = transcription
+                st.toast("Audio transcribed! You can edit it below.", icon="✅")
+                # forcing rerun to show the draft
+                st.rerun()
+                
+            else:
+                st.error(f"Transcription error: {response.text}")
+                
+        except Exception as e:
+            st.error(f"Error: {str(e)}")
+
+
+# Chat Input Logic
+# If we have a voice draft, show a different input mechanism or try to pre-fill
+# Note: st.chat_input cannot be pre-filled programmatically in standard Streamlit. 
+# We will show a specialized "Edit Voice Note" area if a draft exists.
+
+if 'voice_draft' in st.session_state and st.session_state.voice_draft:
+    st.info("✏️ **Edit your voice note:**")
+    
+    # Multiline text area for editing
+    edited_text = st.text_area(
+        "Edit message", 
+        value=st.session_state.voice_draft, 
+        height=100, 
+        key="voice_edit_box",
+        label_visibility="collapsed"
+    )
+    
+    col_send, col_cancel = st.columns([1, 4])
+    with col_send:
+        if st.button("🚀 Send", type="primary", use_container_width=True):
+            # Send the EDITED text
+            user_input = edited_text
+            # Clear draft
+            del st.session_state.voice_draft
+            # Proceed to processing logic below...
+            st.session_state.user_submitted_text = user_input
+            st.rerun()
+            
+    with col_cancel:
+        if st.button("❌ Cancel", use_container_width=True):
+            del st.session_state.voice_draft
+            st.rerun()
+            
+    # Stop execution here to wait for user action
+    user_input = None 
+
+else:
+    # Standard Chat Input
+    user_input = st.chat_input("Type your message here...")
+    
+# Process input (handle both standard chat_input and our custom voice send)
+if 'user_submitted_text' in st.session_state:
+    user_input = st.session_state.user_submitted_text
+    del st.session_state.user_submitted_text
 
 if user_input:
     # Add user message to history

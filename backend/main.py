@@ -3,7 +3,7 @@ FastAPI main application for Family Health Guardian.
 Defines all REST API endpoints and WebSocket connections.
 """
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, UploadFile, File, Depends
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, UploadFile, File, Depends, Form
 from fastapi.middleware.cors import CORSMiddleware
 from typing import Optional, List
 import logging
@@ -107,6 +107,82 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
     except Exception as e:
         logger.error(f"WebSocket error for {session_id}: {e}")
         connection_manager.disconnect(session_id)
+
+
+# ==================== VOICE ENDPOINT ====================
+
+@app.post("/api/transcribe")
+async def transcribe_audio(file: UploadFile = File(...)):
+    """Transcribe audio without processing.
+    
+    Returns:
+        {"text": "transcription"}
+    """
+    from backend.utils.audio_transcriber import AudioTranscriber
+    
+    try:
+        audio_bytes = await file.read()
+        text = AudioTranscriber.transcribe_audio(audio_bytes)
+        
+        if not text:
+            raise HTTPException(status_code=400, detail="Could not transcribe audio")
+            
+        return {"text": text}
+            
+    except Exception as e:
+        logger.error(f"Transcription error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/chat/voice")
+async def chat_voice(
+    patient_id: str,
+    file: UploadFile = File(...),
+    chat_history: str = Form(None)  # JSON string
+):
+    """Handle voice messages.
+    
+    1. Transcribe audio
+    2. Process as text message
+    3. Return response
+    """
+    from backend.utils.audio_transcriber import AudioTranscriber
+    from backend.agents.guardian_agent import get_guardian_agent
+    import json
+    
+    # 1. Transcribe
+    try:
+        audio_bytes = await file.read()
+        transcribed_text = AudioTranscriber.transcribe_audio(audio_bytes)
+        
+        if not transcribed_text:
+            raise HTTPException(status_code=400, detail="Could not understand audio")
+            
+    except Exception as e:
+        logger.error(f"Transcription failed: {e}")
+        raise HTTPException(status_code=500, detail=f"Transcription failed: {str(e)}")
+    
+    # 2. Process message
+    agent = get_guardian_agent()
+    
+    # Parse chat history if provided
+    history_list = []
+    if chat_history:
+        try:
+            history_list = json.loads(chat_history)
+        except:
+            pass
+            
+    # Use agent to process the transcribed text
+    result = await agent.process_message(
+        user_message=transcribed_text,
+        patient_id=patient_id,
+        chat_history=history_list
+    )
+    
+    # Return standard response format + transcription
+    result['transcription'] = transcribed_text
+    return result
 
 
 # ==================== PATIENT ENDPOINTS ====================
