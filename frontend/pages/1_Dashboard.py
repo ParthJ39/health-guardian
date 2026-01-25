@@ -154,7 +154,7 @@ with left_col:
                         st.success("Taken Today")
                     else:
                         # Functional "Mark as taken" button
-                        if st.button("Mark Taken", key=f"taken_{med_name}", use_container_width=True):
+                        if st.button("Mark Taken", key=f"taken_{med_name}", width="stretch"):
                             try:
                                 response = requests.post(
                                     f"http://localhost:8000/api/patient/{patient_id}/medications/{med_name}/taken",

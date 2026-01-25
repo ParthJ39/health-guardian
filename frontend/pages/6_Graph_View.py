@@ -28,7 +28,7 @@ api_client = get_api_client()
 patient_id = SessionManager.get_patient_id()
 
 # Header - Clean & Professional
-st.title("Knowledge Graph Visualization")
+st.title("Medical Graph Visualization")
 st.markdown("Interactive view of your health data relationships")
 st.markdown("---")
 

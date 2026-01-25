@@ -143,7 +143,7 @@ if 'voice_draft' in st.session_state and st.session_state.voice_draft:
     
     col_send, col_cancel = st.columns([1, 4])
     with col_send:
-        if st.button("🚀 Send", type="primary", use_container_width=True):
+        if st.button("🚀 Send", type="primary", width="stretch"):
             # Send the EDITED text
             user_input = edited_text
             # Clear draft
@@ -153,7 +153,7 @@ if 'voice_draft' in st.session_state and st.session_state.voice_draft:
             st.rerun()
             
     with col_cancel:
-        if st.button("❌ Cancel", use_container_width=True):
+        if st.button("❌ Cancel", width="stretch"):
             del st.session_state.voice_draft
             st.rerun()
             
@@ -277,17 +277,17 @@ if user_input:
 with st.sidebar:
     st.subheader("Quick Actions")
     
-    if st.button("Log Symptom", use_container_width=True):
+    if st.button("Log Symptom", width="stretch"):
         st.session_state.quick_action = 'log_symptom'
     
-    if st.button("Log Medication", use_container_width=True):
+    if st.button("Log Medication", width="stretch"):
         st.session_state.quick_action = 'log_medication'
     
-    if st.button("Schedule Update", use_container_width=True):
+    if st.button("Schedule Update", width="stretch"):
         st.session_state.quick_action = 'schedule'
     
     st.markdown("---")
-    if st.button("Clear Chat", type="primary", use_container_width=True):
+    if st.button("Clear Chat", type="primary", width="stretch"):
         SessionManager.clear_chat()
         st.rerun()
     

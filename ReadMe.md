@@ -169,7 +169,7 @@ Reports combine deterministic records with clearly labeled AI-generated summarie
 │  │ Gemini 3 Flash  │         │   Neo4j Graph    │          │
 │  │ - Entity Extract│         │   - Patient      │          │
 │  │ - Audio→Text    │         │   - Medications  │          │
-│  │ - Image→Data    │         │   - Symptoms     │          │
+│  │                 │         │   - Symptoms     │          │
 │  └─────────────────┘         │   - Side Effects │          │
 │                               └──────────────────┘          │
 └─────────────────────────────────────────────────────────────┘

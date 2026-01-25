@@ -195,7 +195,7 @@ if 'report_data' in st.session_state and st.session_state.report_data:
     st.subheader("Download Report")
     
     # PDF download button (fixed - no nested state issues)
-    if st.button("📄 Generate & Download PDF", type="primary", use_container_width=True):
+    if st.button("📄 Generate & Download PDF", type="primary", width="stretch"):
         with st.spinner("Creating PDF document..."):
             try:
                 # Call backend API for PDF generation
@@ -231,7 +231,7 @@ if 'report_data' in st.session_state and st.session_state.report_data:
             file_name=f"health_report_{patient_id}_{datetime.now().strftime('%Y%m%d')}.pdf",
             mime="application/pdf",
             type="primary",
-            use_container_width=True
+            width="stretch"
         )
 
 # Sidebar - Report templates
