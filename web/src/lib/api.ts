@@ -1,0 +1,193 @@
+// Thin client for the FastAPI backend. Every call goes through `request` so
+// errors carry the server's message and the UI can say what went wrong.
+
+export const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8010').replace(/\/$/, '')
+export const WS_BASE = API_BASE.replace(/^http/, 'ws')
+
+export class ApiError extends Error {
+  status: number
+  constructor(message: string, status: number) {
+    super(message)
+    this.status = status
+  }
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  let res: Response
+  try {
+    res = await fetch(API_BASE + path, init)
+  } catch {
+    throw new ApiError('offline', 0)
+  }
+  if (!res.ok) {
+    let detail = res.statusText
+    try {
+      const body = await res.json()
+      detail = typeof body.detail === 'string' ? body.detail : detail
+    } catch {
+      /* not JSON */
+    }
+    throw new ApiError(detail, res.status)
+  }
+  return res.json() as Promise<T>
+}
+
+const json = (body: unknown): RequestInit => ({
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify(body),
+})
+
+const q = (params: Record<string, string | number | undefined>) => {
+  const s = new URLSearchParams()
+  for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== '') s.set(k, String(v))
+  return s.toString()
+}
+
+// ---------- types (as the backend returns them) ----------
+
+export interface Condition {
+  name: string
+  description?: string
+  icd10_code?: string
+}
+
+export interface Patient {
+  id: string
+  name: string
+  age: number
+  gender: string
+  emergency_contact?: string
+  care_circle?: string[]
+  created_at?: string
+  conditions?: Condition[]
+}
+
+export interface Medication {
+  name: string
+  dosage?: string
+  frequency?: string
+  purpose?: string
+  generic_name?: string
+  route?: string
+  time_schedule?: string[]
+  start_date?: string
+  prescribing_doctor?: string
+}
+
+export interface SymptomData {
+  name: string
+  severity?: string
+  duration?: string
+  description?: string
+  context?: string
+  logged_by?: string
+  timestamp: string
+}
+
+export interface EventData {
+  type: string
+  description?: string
+  alert_level?: string
+  logged_by?: string
+  metadata?: string
+  timestamp: string
+}
+
+export type TimelineItem =
+  | { type: 'symptom'; timestamp: string; data: SymptomData }
+  | { type: 'event'; timestamp: string; data: EventData }
+
+export interface Interaction {
+  medications?: string[]
+  interaction?: string
+  description?: string
+  severity?: string
+}
+
+export interface PrescriptionData {
+  medication_name?: string | null
+  generic_name?: string | null
+  dosage?: string | null
+  frequency?: string | null
+  prescribing_doctor?: string | null
+  notes?: string | null
+}
+
+export interface ReportData {
+  patient: Patient
+  medications: Medication[]
+  symptoms: SymptomData[]
+  ai_summary: string
+}
+
+// ---------- calls ----------
+
+export const api = {
+  patients: () => request<{ patients: Patient[] }>('/api/patients').then((r) => r.patients),
+  patient: (id: string) => request<Patient>(`/api/patient/${encodeURIComponent(id)}`),
+  createPatient: (p: Patient) => request<Patient>('/api/patient', json(p)),
+
+  medications: (id: string) =>
+    request<{ medications: Medication[] }>(`/api/patient/${encodeURIComponent(id)}/medications`).then(
+      (r) => r.medications,
+    ),
+  addMedication: (id: string, med: Medication) =>
+    request(`/api/patient/${encodeURIComponent(id)}/medications`, json(med)),
+  removeMedication: (id: string, name: string) =>
+    request(`/api/patient/${encodeURIComponent(id)}/medications/${encodeURIComponent(name)}`, {
+      method: 'DELETE',
+    }),
+  markTaken: (id: string, name: string, scheduled: string, loggedBy: string) =>
+    request(
+      `/api/patient/${encodeURIComponent(id)}/medications/${encodeURIComponent(name)}/taken?` +
+        q({ scheduled, logged_by: loggedBy }),
+      { method: 'POST' },
+    ),
+  sideEffects: (name: string) =>
+    request<{ side_effects: string[] }>(`/api/medication/${encodeURIComponent(name)}/side-effects`).then(
+      (r) => r.side_effects ?? [],
+    ),
+  interaction: (a: string, b: string) => request<Interaction>(`/api/medication/interactions?` + q({ med1: a, med2: b })),
+
+  addCondition: (id: string, name: string) =>
+    request(`/api/patient/${encodeURIComponent(id)}/conditions`, json({ name })),
+  removeCondition: (id: string, name: string) =>
+    request(`/api/patient/${encodeURIComponent(id)}/conditions/${encodeURIComponent(name)}`, { method: 'DELETE' }),
+
+  timeline: (id: string, days: number) =>
+    request<{ timeline: TimelineItem[] }>(`/api/patient/${encodeURIComponent(id)}/timeline?` + q({ days })).then(
+      (r) => r.timeline,
+    ),
+
+  readPrescription: (file: File) => {
+    const body = new FormData()
+    body.append('file', file)
+    return request<{ prescription_data: PrescriptionData }>('/api/upload/prescription', { method: 'POST', body }).then(
+      (r) => r.prescription_data,
+    )
+  },
+  transcribe: (wav: Blob) => {
+    const body = new FormData()
+    body.append('file', wav, 'voice.wav')
+    return request<{ text: string }>('/api/transcribe', { method: 'POST', body }).then((r) => r.text)
+  },
+
+  report: (id: string, start: string, end: string) =>
+    request<ReportData>('/api/report/generate?' + q({ patient_id: id, start_date: start, end_date: end, format: 'json' }), {
+      method: 'POST',
+    }),
+  reportPdf: async (id: string, start: string, end: string) => {
+    let res: Response
+    try {
+      res = await fetch(
+        API_BASE + '/api/report/generate?' + q({ patient_id: id, start_date: start, end_date: end, format: 'pdf' }),
+        { method: 'POST' },
+      )
+    } catch {
+      throw new ApiError('offline', 0)
+    }
+    if (!res.ok) throw new ApiError(res.statusText, res.status)
+    return res.blob()
+  },
+}
