@@ -11,7 +11,7 @@ from datetime import datetime
 
 from backend.config import get_settings
 from backend.websocket_handler import get_connection_manager
-from backend.services.gemini_service import get_gemini_service
+from backend.services.llm_service import get_llm_service
 from backend.services.neo4j_service import get_neo4j_service
 from backend.models.patient import Patient, PatientUpdate, Condition
 from backend.models.medication import Medication, MedicationCreate, MedicationAdherence
@@ -51,7 +51,7 @@ app.include_router(crud_router, prefix="/api", tags=["crud"])
 
 # Initialize services
 connection_manager = get_connection_manager()
-gemini_service = get_gemini_service()
+llm_service = get_llm_service()
 neo4j_service = get_neo4j_service()
 
 
@@ -95,11 +95,12 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
             data = await websocket.receive_json()
             logger.info(f"Received message from {session_id}: {data.get('type', 'unknown')}")
             
-            # Process message and get response
-            response = await connection_manager.process_chat_message(session_id, data)
+            # Process message and stream response chunks back to client
+            async for chunk in connection_manager.process_chat_message_stream(session_id, data):
+                await connection_manager.send_message(session_id, chunk)
             
-            # Send response back to client
-            await connection_manager.send_message(session_id, response)
+            # Send an end marker so frontend knows it's fully done responding
+            await connection_manager.send_message(session_id, {"type": "end"})
             
     except WebSocketDisconnect:
         connection_manager.disconnect(session_id)
@@ -186,6 +187,18 @@ async def chat_voice(
 
 
 # ==================== PATIENT ENDPOINTS ====================
+
+@app.get("/api/patients")
+async def get_all_patients():
+    """Get all patients list.
+    
+    Returns:
+        List of patients
+    """
+    patients = neo4j_service.get_all_patients()
+    return {"patients": patients}
+
+
 
 @app.get("/api/patient/{patient_id}")
 async def get_patient(patient_id: str):
@@ -415,8 +428,8 @@ async def upload_prescription(file: UploadFile = File(...)):
     # Read file bytes
     image_bytes = await file.read()
     
-    # Process with Gemini
-    prescription_data = await gemini_service.process_image(image_bytes, file.content_type)
+    # Process with LLM
+    prescription_data = await llm_service.process_image(image_bytes, file.content_type)
     
     return {
         "status": "success",
@@ -452,7 +465,7 @@ async def generate_report(patient_id: str, start_date: str, end_date: str, forma
     timeline = neo4j_service.get_patient_timeline(patient_id, 30)
     
     # Generate AI summary
-    summary = gemini_service.generate_summary(symptoms, "symptom_analysis")
+    summary = llm_service.generate_summary(symptoms, "symptom_analysis")
     
     if format == "pdf":
         # Generate PDF report
@@ -497,7 +510,7 @@ async def startup_event():
     logger.info("=" * 50)
     logger.info("Family Health Guardian API Starting")
     logger.info(f"Environment: {'Development' if settings.debug_mode else 'Production'}")
-    logger.info(f"Gemini Model: {settings.gemini_model}")
+    logger.info(f"Ollama Model: {settings.ollama_model}")
     logger.info(f"Neo4j URI: {settings.neo4j_uri}")
     logger.info("=" * 50)
 

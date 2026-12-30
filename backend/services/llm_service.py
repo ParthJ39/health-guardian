@@ -4,10 +4,11 @@ Handles all interactions with Google's Gemini API for entity extraction,
 audio transcription, image processing, and response generation.
 """
 
-import google.generativeai as genai
 from typing import Dict, Any, Optional, List
 import json
 import logging
+import requests
+import httpx
 from backend.config import get_settings
 
 # Configure logging
@@ -18,14 +19,43 @@ logger = logging.getLogger(__name__)
 settings = get_settings()
 
 
-class GeminiService:
-    """Service for interacting with Google Gemini API."""
+class LLMService:
+    """Service for interacting with local Ollama API."""
     
     def __init__(self):
-        """Initialize Gemini service with API key from settings."""
-        genai.configure(api_key=settings.google_api_key)
-        self.model = genai.GenerativeModel(settings.gemini_model)
-        logger.info(f"Gemini service initialized with model: {settings.gemini_model}")
+        self.ollama_url = settings.ollama_url 
+        self.model = settings.ollama_model
+        self.temperature = settings.agent_temperature
+        logger.info(f"Ollama service initialized with model: {settings.ollama_model}")
+
+
+    def _generate_chat_completion(self, prompt: str, system: str = "") -> str:
+        """Helper to call Ollama chat API for single-turn tasks (like extraction)."""
+        messages = []
+        if system:
+            messages.append({"role": "system", "content": system})
+            
+        messages.append({"role": "user", "content": prompt})
+        payload = {
+            "model": self.model,
+            "messages": messages,
+            "stream": False,
+            "options": {
+                "temperature": self.temperature
+            }
+        }
+        
+        try:
+            response = requests.post(self.ollama_url, json=payload)
+            response.raise_for_status()
+            
+            # Extract content from the chat response format
+            response_json = response.json()
+            return response_json.get("message", {}).get("content", "").strip()
+        except Exception as e:
+            logger.error(f"Ollama API error: {e}")
+            raise e
+
     
     async def extract_entities(self, text: str) -> Dict[str, Any]:
         """Extract structured entities from natural language text.
@@ -52,7 +82,7 @@ class GeminiService:
             "symptoms": [],
             "medications": [],
             "events": [],
-            "timestamp_mentioned": false
+            "timestamp_mentioned": False
         }}
         
         Examples:
@@ -62,10 +92,11 @@ class GeminiService:
         "Forgot my Metformin last night" ->
         {{"symptoms": [], "medications": [{{"name": "Metformin", "action": "forgot"}}], "events": [], "timestamp_mentioned": true}}
         """
-        
         try:
-            response = self.model.generate_content(prompt)
-            result_text = response.text.strip()
+            # response = self.model.generate_content(prompt)
+            result_text = self._generate_chat_completion(prompt)
+            logger.info(f"Ollama response for entity extraction: {result_text}")
+            # result_text = response.json().get("message", {}).get("content", "").strip()
             
             # Clean markdown code blocks if present
             if result_text.startswith("```json"):
@@ -81,10 +112,10 @@ class GeminiService:
             
         except json.JSONDecodeError as e:
             logger.error(f"Failed to parse Gemini response as JSON: {e}, Response: {response.text}")
-            return {"symptoms": [], "medications": [], "events": [], "timestamp_mentioned": false}
+            return {"symptoms": [], "medications": [], "events": [], "timestamp_mentioned": False}
         except Exception as e:
             logger.error(f"Entity extraction error: {e}")
-            return {"symptoms": [], "medications": [], "events": [], "timestamp_mentioned": false}
+            return {"symptoms": [], "medications": [], "events": [], "timestamp_mentioned": False}
     
     async def process_audio(self, audio_bytes: bytes, mime_type: str = "audio/wav") -> str:
         """Convert audio to text using Gemini.
@@ -219,31 +250,45 @@ class GeminiService:
                     role = "user" if msg.get("role") == "user" else "model"
                     conversation.append({
                         "role": role,
-                        "parts": [msg.get("content", "")]
+                        "content": msg.get("content", "")
                     })
-                
+                logger.info(f"Conversation: {conversation}")
                 # Add current message
                 full_message = f"Context: {context_info}\n\nUser: {user_message}"
                 conversation.append({
                     "role": "user",
-                    "parts": [full_message]
+                    "content": full_message
                 })
                 
+                payload = {
+                    "model": self.model,
+                    "messages": conversation,
+                    "stream": False,
+                    "Think": False,
+                    "options": {
+                        "temperature": self.temperature
+                    }
+                }
+            
                 # Generate with history
-                response = self.model.generate_content(
-                    conversation,
-                    generation_config=genai.GenerationConfig(temperature=0.7)
-                )
+                response = requests.post(self.ollama_url, json=payload)
             else:
                 # First message - simpler format
                 full_message = f"{default_instruction}\n\nContext: {context_info}\n\nUser: {user_message}"
                 
-                response = self.model.generate_content(
-                    full_message,
-                    generation_config=genai.GenerationConfig(temperature=0.7)
-                )
+                payload = {
+                    "model": self.model,
+                    "messages": [{"role": "user", "content": full_message}],
+                    "stream": False,
+                    "Think": False,
+                    "options": {
+                        "temperature": self.temperature
+                    }
+                }
             
-            response_text = response.text.strip()
+                response = requests.post(self.ollama_url, json=payload)
+            
+            response_text = response.json().get("message", {}).get("content", "").strip()
             logger.info(f"Generated response: {response_text[:100]}...")
             return response_text
             
@@ -252,7 +297,66 @@ class GeminiService:
             import traceback
             logger.error(traceback.format_exc())
             return "I apologize, but I'm having trouble generating a response right now. Please try again."
-    
+
+    async def generate_response_stream(
+        self, 
+        user_message: str, 
+        context: Dict[str, Any], 
+        system_instruction: Optional[str] = None,
+        chat_history: list = []
+    ):
+        """Generate responses progressively and stream chunks."""
+        default_instruction = """
+        You are the Family Health Guardian, a helpful medical assistant.
+        
+        CRITICAL RULES:
+        1. Be empathetic and patient-friendly
+        2. Use the provided context from the knowledge graph
+        3. NEVER diagnose conditions
+        4. NEVER recommend stopping medications
+        5. Suggest consulting a doctor for serious concerns
+        6. Acknowledge logged information
+        7. Be concise but informative
+        """
+        system_prompt = system_instruction or default_instruction
+        context_info = json.dumps(context, indent=2)
+        
+        try:
+            # Add the system instruction first
+            messages = []
+            if chat_history:
+                messages.append({"role": "system", "content": f"{system_prompt}\n\nContext from KG: {context_info}"})
+                for msg in chat_history[-20:]:  # Keep up to 20 past interactions
+                    role = "user" if msg.get("role") == "user" else "assistant"
+                    messages.append({"role": role, "content": msg.get("content", "")})
+                messages.append({"role": "user", "content": user_message})
+            else:
+                messages.append({"role": "system", "content": f"{system_prompt}\n\nContext from KG: {context_info}"})
+                messages.append({"role": "user", "content": user_message})
+            
+            logger.info(f"Ollama final payload messages:\n{json.dumps(messages, indent=2)}")
+            
+            payload = {
+                "model": self.model,
+                "messages": messages,
+                "stream": True,
+                "options": {
+                    "temperature": self.temperature
+                }
+            }
+            
+            async with httpx.AsyncClient() as client:
+                async with client.stream("POST", self.ollama_url, json=payload, timeout=120.0) as response:
+                    response.raise_for_status()
+                    async for line in response.aiter_lines():
+                        if line:
+                            data = json.loads(line)
+                            yield data.get("message", {}).get("content", "")
+                            
+        except Exception as e:
+            logger.error(f"Stream generation error: {e}")
+            yield "I apologize, but I'm having trouble generating a response right now."
+            
     def generate_summary(self, data: List[Dict[str, Any]], summary_type: str) -> str:
         """Generate a summary of data for reports.
         
@@ -287,16 +391,16 @@ class GeminiService:
 
 
 # Global service instance
-_gemini_service: Optional[GeminiService] = None
+_llm_service: Optional[LLMService] = None
 
 
-def get_gemini_service() -> GeminiService:
-    """Get or create the global Gemini service instance.
+def get_llm_service() -> LLMService:
+    """Get or create the global LLM service instance.
     
     Returns:
-        GeminiService instance
+        LLMService instance
     """
-    global _gemini_service
-    if _gemini_service is None:
-        _gemini_service = GeminiService()
-    return _gemini_service
+    global _llm_service
+    if _llm_service is None:
+        _llm_service = LLMService()
+    return _llm_service

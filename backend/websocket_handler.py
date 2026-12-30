@@ -7,7 +7,7 @@ from fastapi import WebSocket, WebSocketDisconnect
 from typing import Dict
 import logging
 import json
-from backend.services.gemini_service import get_gemini_service
+from backend.services.llm_service import get_llm_service
 from backend.services.neo4j_service import get_neo4j_service
 
 # Configure logging
@@ -21,7 +21,7 @@ class ConnectionManager:
     def __init__(self):
         """Initialize connection manager."""
         self.active_connections: Dict[str, WebSocket] = {}
-        self.gemini_service = get_gemini_service()
+        self.gemini_service = get_llm_service()
         self.neo4j_service = get_neo4j_service()
         logger.info("ConnectionManager initialized")
     
@@ -103,6 +103,55 @@ class ConnectionManager:
         except Exception as e:
             logger.error(f"Error processing chat message: {e}")
             return {
+                "type": "error",
+                "message": "I encountered an error processing your message. Please try again.",
+                "error": str(e)
+            }
+
+    async def process_chat_message_stream(self, session_id: str, data: dict):
+        """Process incoming chat message and stream response chunks.
+        
+        Args:
+            session_id: Session identifier
+            data: Message data containing user input and patient_id
+            
+        Yields:
+            Response dictionary chunks
+        """
+        try:
+            user_message = data.get("message", "")
+            patient_id = data.get("patient_id", "PAT001")
+            chat_history = data.get("chat_history", [])
+            
+            logger.info(f"Stream processing message from {session_id}: {user_message[:50]}...")
+            
+            from backend.agents.guardian_agent import get_guardian_agent
+            agent = get_guardian_agent()
+            
+            async for chunk_info in agent.process_message_stream(user_message, patient_id, chat_history):
+                if chunk_info["type"] == "metadata":
+                    yield {
+                        "type": "metadata",
+                        "status": chunk_info["data"]["status"],
+                        "entities": chunk_info["data"]["entities"],
+                        "logged": chunk_info["data"]["logged"],
+                        "context": chunk_info["data"]["context"]
+                    }
+                elif chunk_info["type"] == "content":
+                    yield {
+                        "type": "content",
+                        "chunk": chunk_info["data"]
+                    }
+                elif chunk_info["type"] == "error":
+                    yield {
+                        "type": "error",
+                        "message": chunk_info["data"].get("message", "Error"),
+                        "error": str(chunk_info["data"])
+                    }
+                    
+        except Exception as e:
+            logger.error(f"Error stream processing chat message: {e}")
+            yield {
                 "type": "error",
                 "message": "I encountered an error processing your message. Please try again.",
                 "error": str(e)

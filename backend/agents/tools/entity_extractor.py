@@ -5,7 +5,7 @@ Wraps the Gemini entity extraction service for use as an agent tool.
 
 from typing import Dict, Any, Optional
 import logging
-from backend.services.gemini_service import get_gemini_service
+from backend.services.llm_service import get_llm_service
 
 logger = logging.getLogger(__name__)
 
@@ -15,7 +15,7 @@ class EntityExtractor:
     
     def __init__(self):
         """Initialize entity extractor with Gemini service."""
-        self.gemini = get_gemini_service()
+        self.gemini = get_llm_service()
         self.name = "extract_entities"
         self.description = "Extract structured medical entities (symptoms, medications, events) from natural language text"
     

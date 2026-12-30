@@ -20,10 +20,18 @@ class SessionManager:
         
         # Available patients list
         if 'available_patients' not in st.session_state:
-            st.session_state.available_patients = [
-                {"id": "PAT001", "name": "Robert Chen"},
-                {"id": "ALZ001", "name": "Meera Nair"}
-            ]
+            try:
+                from frontend.utils.api_client import get_api_client
+                client = get_api_client()
+                patients = client.get_all_patients()
+                if patients:
+                    st.session_state.available_patients = [
+                        {"id": p.get("id"), "name": p.get("name")} for p in patients if p.get("id")
+                    ]
+                else:
+                    st.session_state.available_patients = []
+            except Exception:
+                st.session_state.available_patients = []
         
         # Chat history
         if 'chat_history' not in st.session_state:

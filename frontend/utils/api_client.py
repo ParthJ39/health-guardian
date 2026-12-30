@@ -23,6 +23,21 @@ class APIClient:
     
     # ==================== PATIENT ENDPOINTS ====================
     
+    def get_all_patients(self) -> List[Dict[str, Any]]:
+        """Get all available patients.
+        
+        Returns:
+            List of patient dictionaries
+        """
+        try:
+            response = self.session.get(f"{self.base_url}/api/patients")
+            response.raise_for_status()
+            data = response.json()
+            return data.get("patients", [])
+        except Exception as e:
+            st.error(f"Error fetching all patients: {e}")
+            return []
+    
     def get_patient(self, patient_id: str) -> Optional[Dict[str, Any]]:
         """Get patient information.
         
@@ -60,6 +75,26 @@ class APIClient:
         except Exception as e:
             st.error(f"Error updating patient: {e}")
             return False
+            
+    def create_patient(self, data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """Create a new patient in Neo4j.
+        
+        Args:
+            data: New patient data dictionary (requires at minimum 'id' and 'name')
+            
+        Returns:
+            Created patient data dictionary or None if error
+        """
+        try:
+            response = self.session.post(
+                f"{self.base_url}/api/patient",
+                json=data
+            )
+            response.raise_for_status()
+            return response.json()
+        except Exception as e:
+            st.error(f"Error creating patient: {e}")
+            return None
     
     # ==================== MEDICATION ENDPOINTS ====================
     
@@ -102,6 +137,28 @@ class APIClient:
         except Exception as e:
             st.error(f"Error fetching side effects: {e}")
             return []
+            
+    def add_medication(self, patient_id: str, medication_data: Dict[str, Any]) -> bool:
+        """Add a medication to patient taking relation.
+        
+        Args:
+            patient_id: Patient ID
+            medication_data: Payload for medication
+            
+        Returns:
+            True if successful
+        """
+        try:
+            medication_data['patient_id'] = patient_id
+            response = self.session.post(
+                f"{self.base_url}/api/patient/{patient_id}/medications",
+                json=medication_data
+            )
+            response.raise_for_status()
+            return True
+        except Exception as e:
+            st.error(f"Error adding medication: {e}")
+            return False
     
     # ==================== SYMPTOM ENDPOINTS ====================
     

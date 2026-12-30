@@ -68,6 +68,25 @@ class Neo4jService:
     
     # ==================== PATIENT OPERATIONS ====================
     
+    def get_all_patients(self) -> List[Dict[str, Any]]:
+        """Retrieve all patients from graph.
+        
+        Returns:
+            List of patient dictionaries
+        """
+        query = """
+        MATCH (p:Patient)
+        RETURN p
+        ORDER BY p.name
+        """
+        
+        with self.driver.session() as session:
+            result = session.run(query)
+            patients = []
+            for record in result:
+                patients.append(serialize_neo4j_types(dict(record['p'])))
+            return patients
+    
     def get_patient(self, patient_id: str) -> Optional[Dict[str, Any]]:
         """Retrieve patient information from graph.
         
@@ -113,8 +132,8 @@ class Neo4jService:
             name: $name,
             age: $age,
             gender: $gender,
-            created_at: datetime($created_at),
-            emergency_contact: $emergency_contact
+            created_at: datetime(),
+            emergency_contact: ""
         })
         RETURN p
         """

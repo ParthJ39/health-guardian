@@ -112,7 +112,7 @@ if audio_value:
                 # Strategy: Use a text area for editing OR just display it and ask to confirm.
                 # BETTER UX: Use a regular text_input/area for the "Edit & Send" phase if voice is used.
                 
-                st.session_state.voice_draft = transcription
+                st.session_state.input_draft = transcription
                 st.toast("Audio transcribed! You can edit it below.", icon="✅")
                 # forcing rerun to show the draft
                 st.rerun()
@@ -125,17 +125,17 @@ if audio_value:
 
 
 # Chat Input Logic
-# If we have a voice draft, show a different input mechanism or try to pre-fill
+# If we have an input draft, show a different input mechanism or try to pre-fill
 # Note: st.chat_input cannot be pre-filled programmatically in standard Streamlit. 
-# We will show a specialized "Edit Voice Note" area if a draft exists.
+# We will show a specialized "Edit Message" area if a draft exists.
 
-if 'voice_draft' in st.session_state and st.session_state.voice_draft:
-    st.info("✏️ **Edit your voice note:**")
+if 'input_draft' in st.session_state and st.session_state.input_draft:
+    st.info("✏️ **Edit your message:**")
     
     # Multiline text area for editing
     edited_text = st.text_area(
         "Edit message", 
-        value=st.session_state.voice_draft, 
+        value=st.session_state.input_draft, 
         height=100, 
         key="voice_edit_box",
         label_visibility="collapsed"
@@ -147,14 +147,14 @@ if 'voice_draft' in st.session_state and st.session_state.voice_draft:
             # Send the EDITED text
             user_input = edited_text
             # Clear draft
-            del st.session_state.voice_draft
+            del st.session_state.input_draft
             # Proceed to processing logic below...
             st.session_state.user_submitted_text = user_input
             st.rerun()
             
     with col_cancel:
         if st.button("❌ Cancel", width="stretch"):
-            del st.session_state.voice_draft
+            del st.session_state.input_draft
             st.rerun()
             
     # Stop execution here to wait for user action
@@ -180,97 +180,118 @@ if user_input:
     # Show processing indicator
     with st.chat_message("assistant", avatar="🤖"):
         with st.spinner("Guardian Agent is thinking..."):
-            try:
-                # Call REST API endpoint instead of WebSocket
-                import requests
+                import json
+                import uuid
+                from websockets.sync.client import connect
                 
                 # Prepare chat history (last 10 messages for context)
                 history = []
-                for msg in st.session_state.chat_history[-10:]:
+                # Exclude the very last message which is the CURRENT user input
+                history_list = st.session_state.chat_history[:-1] if len(st.session_state.chat_history) > 1 else []
+                for msg in history_list[-10:]:
                     history.append({
                         "role": msg['role'],
                         "content": msg['content']
                     })
                 
-                response = requests.post(
-                    "http://localhost:8000/api/chat",
-                    json={
-                        "message": user_input,
-                        "patient_id": patient_id,
-                        "chat_history": history
-                    },
-                    timeout=30
-                )
+                # Setup Streamlit containers
+                message_placeholder = st.empty()
+                full_response = ""
+                entities = {}
+                context = {}
                 
-                if response.status_code == 200:
-                    result = response.json()
+                try:
+                    # Retrieve or create persistent WebSocket connection
+                    if "ws_session_id" not in st.session_state:
+                        st.session_state.ws_session_id = str(uuid.uuid4())
+                        
+                    if "ws_connection" not in st.session_state or st.session_state.ws_connection is None:
+                        st.session_state.ws_connection = connect(f"ws://localhost:8000/ws/chat/{st.session_state.ws_session_id}")
+                        
+                    websocket = st.session_state.ws_connection
                     
-                    # Extract response data
-                    message_text = result.get('message', 'No response')
-                    entities = result.get('entities', {})
-                    context = result.get('context', {})
+                    # Try to send. If it fails (connection closed), reopen and retry.
+                    try:
+                        websocket.send(json.dumps({
+                            "message": user_input,
+                            "patient_id": patient_id,
+                            "chat_history": history
+                        }))
+                    except Exception:
+                        st.session_state.ws_connection = connect(f"ws://localhost:8000/ws/chat/{st.session_state.ws_session_id}")
+                        websocket = st.session_state.ws_connection
+                        websocket.send(json.dumps({
+                            "message": user_input,
+                            "patient_id": patient_id,
+                            "chat_history": history
+                        }))
                     
-                    # Display AI response
-                    st.markdown(message_text)
-                    
-                    # Show extracted entities
-                    if entities.get('symptoms') or entities.get('medications'):
-                        with st.expander("🔍 Extracted Information", expanded=True):
-                            symptoms = entities.get('symptoms', [])
-                            if symptoms:
-                                st.write("**Symptoms:**")
-                                for symptom in symptoms:
-                                    severity = symptom.get('severity', 'N/A')
-                                    st.write(f"- {symptom.get('name')} ({severity})")
+                    while True:
+                        response_data = websocket.recv()
+                        result = json.loads(response_data)
+                        
+                        if result["type"] == "metadata":
+                            entities = result.get("entities", {})
+                            context = result.get("context", {})
+                        
+                        elif result["type"] == "content":
+                            full_response += result.get("chunk", "")
+                            message_placeholder.markdown(full_response + "▌")
                             
-                            medications = entities.get('medications', [])
-                            if medications:
-                                st.write("**Medications:**")
-                                for med in medications:
-                                    action = med.get('action', 'mentioned')
-                                    st.write(f"- {med.get('name')} - {action}")
-                    
-                    # Show alert if high severity
-                    highest_alert = context.get('highest_alert', 'low')
-                    if highest_alert in ['high', 'critical']:
-                        st.error(f"⚠️ Alert Level: {highest_alert.upper()}")
-                    
-                    # Show potential side effects
-                    side_effects = context.get('potential_side_effects', [])
-                    if side_effects:
-                        st.warning("⚠️ Potential medication side effect detected")
-                        for se in side_effects:
-                            st.caption(f"• {se.get('symptom')} may be caused by {se.get('medication')}")
-                    
-                    # Add to session state
+                        elif result["type"] == "error":
+                            st.error(result.get("message"))
+                            full_response += f" Error: {result.get('error')}"
+                            break
+                            
+                        elif result["type"] == "end":
+                            break
+                except Exception as e:
+                    st.error(f"Connection error: {e}")
+                    full_response = "Sorry, I could not connect to the server."
+                
+                # Final markdown without the cursor
+                message_placeholder.markdown(full_response)
+                
+                # Show extracted entities
+                if entities.get('symptoms') or entities.get('medications'):
+                    with st.expander("🔍 Extracted Information", expanded=True):
+                        symptoms = entities.get('symptoms', [])
+                        if symptoms:
+                            st.write("**Symptoms:**")
+                            for symptom in symptoms:
+                                severity = symptom.get('severity', 'N/A')
+                                st.write(f"- {symptom.get('name')} ({severity})")
+                        
+                        medications = entities.get('medications', [])
+                        if medications:
+                            st.write("**Medications:**")
+                            for med in medications:
+                                action = med.get('action', 'mentioned')
+                                st.write(f"- {med.get('name')} - {action}")
+                
+                # Show alert if high severity
+                highest_alert = context.get('highest_alert', 'low')
+                if highest_alert in ['high', 'critical']:
+                    st.error(f"⚠️ Alert Level: {highest_alert.upper()}")
+                
+                # Show potential side effects
+                side_effects = context.get('potential_side_effects', [])
+                if side_effects:
+                    st.warning("⚠️ Potential medication side effect detected")
+                    for se in side_effects:
+                        st.caption(f"• {se.get('symptom')} may be caused by {se.get('medication')}")
+                
+                # Add to session state
+                if full_response:
                     SessionManager.add_chat_message(
                         'assistant',
-                        message_text,
+                        full_response,
                         metadata={
                             'entities': entities,
                             'context': context
                         }
                     )
                     
-                else:
-                    error_msg = f"Server error: {response.status_code}"
-                    st.error(error_msg)
-                    SessionManager.add_chat_message('assistant', f"Error: {error_msg}")
-                
-            except requests.exceptions.ConnectionError:
-                error_msg = "Connection error: Cannot connect to backend server"
-                st.error(error_msg)
-                st.info("💡 Make sure the backend server is running on port 8000")
-                SessionManager.add_chat_message('assistant', error_msg)
-            except requests.exceptions.Timeout:
-                error_msg = "Request timeout: Server took too long to respond"
-                st.error(error_msg)
-                SessionManager.add_chat_message('assistant', error_msg)
-            except Exception as e:
-                error_msg = f"Error: {str(e)}"
-                st.error(error_msg)
-                SessionManager.add_chat_message('assistant', error_msg)
-    
     st.rerun()
 
 # Sidebar - Quick actions
@@ -283,9 +304,6 @@ with st.sidebar:
     if st.button("Log Medication", width="stretch"):
         st.session_state.quick_action = 'log_medication'
     
-    if st.button("Schedule Update", width="stretch"):
-        st.session_state.quick_action = 'schedule'
-    
     st.markdown("---")
     if st.button("Clear Chat", type="primary", width="stretch"):
         SessionManager.clear_chat()
@@ -295,18 +313,54 @@ with st.sidebar:
     
     st.subheader("Suggested Prompts")
     
-    suggestions = [
-        "I'm feeling dizzy",
-        "Took my morning meds",
-        "Forgot my Metformin last night",
-        "Having a headache",
-        "Blood pressure reading: 135/85"
-    ]
+    if "dynamic_suggestions" not in st.session_state or st.session_state.get("dyanmic_suggestions_patient_id") != patient_id:
+        # Base suggestions that apply universally to completely new or empty profiles
+        suggs = [
+            "I'm feeling dizzy", 
+            "Having a severe headache", 
+            "I'd like to log a new symptom",
+            "I've taken all my pills today",
+            "Could you summarize my health profile?"
+        ]
+        try:
+            # 1. Pull active medications and add prompts
+            meds = api_client.get_medications(patient_id)
+            if meds:
+                import random
+                active_meds = [m.get("name") for m in meds if m.get("name")]
+                if active_meds:
+                    random.shuffle(active_meds)
+                    med_name = active_meds[0]
+                    suggs.append(f"Took my {med_name}")
+                    suggs.append(f"Forgot my {med_name} last night")
+                    if len(active_meds) > 1:
+                        suggs.append(f"Am I supposed to feel sleepy from {active_meds[1]}?")
+            
+            # 2. Pull diagnoses to add condition check-ins
+            patient = api_client.get_patient(patient_id)
+            if patient and patient.get("conditions"):
+                for cond in patient["conditions"]:
+                    c_name = cond.get("name", "").lower()
+                    if "hypertension" in c_name or "blood pressure" in c_name:
+                        suggs.append("Blood pressure reading: 135/85")
+                    elif "diabetes" in c_name:
+                        suggs.append("Blood sugar reading is ___")
+        except Exception:
+            pass
+        
+        # Deduplicate and randomly select 5
+        import random
+        unique_suggs = list(set(suggs))
+        random.shuffle(unique_suggs)
+        st.session_state.dynamic_suggestions = unique_suggs[:5]
+        st.session_state.dyanmic_suggestions_patient_id = patient_id
+        
+    suggestions = st.session_state.dynamic_suggestions
     
     for suggestion in suggestions:
         if st.button(f"💬 {suggestion}", key=f"sug_{suggestion}"):
-            # Add to chat
-            SessionManager.add_chat_message('user', suggestion)
+            # Push into input draft so the user can review and edit it
+            st.session_state.input_draft = suggestion
             st.rerun()
     
     st.markdown("---")

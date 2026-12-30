@@ -47,63 +47,124 @@ if not patient_data:
     st.stop()
 
 # Calculate Health Score
-def calculate_health_score(timeline_data, medications_count):
-    """Calculate health score based on real data."""
+def calculate_health_score(timeline_data, medications_count, conditions):
+    """Calculate health score and math breakdown based on real data."""
     base_score = 100
+    breakdown = []
     
-    # Deduct for severe symptoms (last 7 days)
+    # 1. Deduct for chronic conditions baseline
+    for cond in conditions:
+        severity = str(cond.get('severity', '')).lower()
+        c_name = cond.get('name', 'Unknown')
+        if severity == 'severe':
+            base_score -= 10
+            breakdown.append({"reason": f"Severe condition: {c_name}", "pts": -10})
+        elif severity == 'moderate':
+            base_score -= 5
+            breakdown.append({"reason": f"Moderate condition: {c_name}", "pts": -5})
+        elif severity == 'mild':
+            base_score -= 3
+            breakdown.append({"reason": f"Mild condition: {c_name}", "pts": -3})
+        else:
+            base_score -= 5 # Default penalty for having a chronic condition
+            breakdown.append({"reason": f"Chronic condition: {c_name}", "pts": -5})
+            
+    # 2. Deduct for medication load (dependence + polypharmacy)
+    if medications_count > 0:
+        base_score -= medications_count * 1 # 1 point per regular daily pill
+        breakdown.append({"reason": f"{medications_count} Active Medication(s)", "pts": -medications_count})
+        if medications_count > 4:
+            poly_penalty = (medications_count - 4) * 2
+            base_score -= poly_penalty # Steeper polypharmacy penalty
+            breakdown.append({"reason": f"Polypharmacy (>{4} meds)", "pts": -poly_penalty})
+    
+    # 3. Deduct for acute severe timeline events (last 7 days)
     for item in timeline_data:
+        t_date = item.get('timestamp', '')[:10]
         if item.get('type') == 'symptom':
             severity = item.get('data', {}).get('severity', '').lower()
+            s_name = item.get('data', {}).get('name', 'Unknown')
             if severity == 'critical':
                 base_score -= 15
+                breakdown.append({"reason": f"Critical logged symptom: {s_name} ({t_date})", "pts": -15})
             elif severity == 'severe':
                 base_score -= 10
+                breakdown.append({"reason": f"Severe logged symptom: {s_name} ({t_date})", "pts": -10})
             elif severity == 'moderate':
                 base_score -= 5
+                breakdown.append({"reason": f"Moderate logged symptom: {s_name} ({t_date})", "pts": -5})
+        elif item.get('type') == 'event' and 'missed' in str(item.get('data', {}).get('event_type', '')).lower():
+            # Penalty for missing medication doses documented on the timeline
+            base_score -= 5
+            breakdown.append({"reason": f"Missed Medication Dose ({t_date})", "pts": -5})
+            
+    # Ensure score remains within 0-100 bounds
+    final_score = max(0, min(100, base_score))
+    return final_score, breakdown
+
+health_score, score_breakdown = calculate_health_score(timeline, len(medications), patient_data.get('conditions', []))
+
+# Top Layout - High Level overview Left, Score Right
+top_left, top_right = st.columns([3, 1])
+
+with top_left:
+    # Top metrics - Clean Professional
+    col1, col2, col3 = st.columns(3)
     
-    # Deduct for high medication count (polypharmacy risk)
-    if medications_count > 5:
-        base_score -= (medications_count - 5) * 2
+    with col1:
+        st.metric(
+            label="Active Conditions",
+            value=len(patient_data.get('conditions', [])),
+            help="Chronic conditions diagnosed"
+        )
     
-    # Ensure score is between 0-100
-    return max(0, min(100, base_score))
-
-health_score = calculate_health_score(timeline, len(medications))
-
-# Top metrics - Clean Professional
-col1, col2, col3, col4 = st.columns(4)
-
-with col1:
-    st.metric(
-        label="Active Conditions",
-        value=len(patient_data.get('conditions', [])),
-        help="Chronic conditions diagnosed"
+    with col2:
+        st.metric(
+            label="Active Medications",
+            value=len(medications),
+            help="Currently prescribed medications"
+        )
+    
+    with col3:
+        # Count recent symptoms (last 7 days)
+        symptoms_7d = [item for item in timeline if item.get('type') == 'symptom']
+        st.metric(
+            label="Recent Symptoms",
+            value=len(symptoms_7d),
+            delta=f"Last 7 days",
+            help="Symptoms logged in past week"
+        )
+        
+with top_right:
+    # Determine color and text based on score
+    if health_score >= 85:
+        status_text = "Excellent Standing"
+        delta_color = "normal"
+    elif health_score >= 70:
+        status_text = "Good Standing"
+        delta_color = "normal"
+    elif health_score >= 50:
+        status_text = "Requires Attention"
+        delta_color = "off"
+    else:
+        status_text = "Critical: Consult Doctor"
+        delta_color = "inverse"
+        
+    # Use standard (?) tooltip instead of expander
+    help_text = (
+        "This dynamic score starts at 100.\n\n"
+        "It deducts points for active chronic conditions based on severity, "
+        "reduces points for high medication dependence/polypharmacy, "
+        "and is penalized immediately for logging severe acute symptoms "
+        "or missing medications over the last 7 days."
     )
-
-with col2:
-    st.metric(
-        label="Active Medications",
-        value=len(medications),
-        help="Currently prescribed medications"
-    )
-
-with col3:
-    # Count recent symptoms (last 7 days)
-    symptoms_7d = [item for item in timeline if item.get('type') == 'symptom']
-    st.metric(
-        label="Recent Symptoms",
-        value=len(symptoms_7d),
-        delta=f"Last 7 days",
-        help="Symptoms logged in past week"
-    )
-
-with col4:
+        
     st.metric(
         label="Overall Health Score",
         value=f"{health_score}/100",
-        delta="Good Standing" if health_score >= 75 else "Needs Review",
-        delta_color="normal" if health_score >= 75 else "inverse",
+        delta=status_text,
+        delta_color=delta_color,
+        help=help_text
     )
 
 st.markdown("---")
@@ -237,83 +298,85 @@ with right_col:
     
     recommendations = []
     
-    # PERSONALIZED: Based on actual recent dizziness symptoms
-    if 'dizziness' in recent_symptoms:
-        severity = recent_symptoms['dizziness']
-        if 'lisinopril' in current_meds or 'amlodipine' in current_meds:
-            recommendations.append({
-                "title": "Symptom Alert: Dizziness",
-                "message": f"Recorded {severity} dizziness. Recommended: Stand up slowly, stay hydrated, and monitor blood pressure.",
-                "type": "warning"
-            })
+    # 1. Symptom - Side Effect Overlapping (Data Agnostic)
+    for med in medications:
+        med_name = med.get('name', 'Unknown')
+        med_side_effects = api_client.get_side_effects(med_name)
+        if med_side_effects:
+             lower_se = [se.lower() for se in med_side_effects]
+             for symp_name, severity in recent_symptoms.items():
+                 # Check if the recent symptom maps to a known side effect of their pills
+                 if any(symp_name in se or se in symp_name for se in lower_se):
+                     recommendations.append({
+                         "title": f"Possible Side Effect: {symp_name.title()}",
+                         "message": f"Your recent {severity} {symp_name} may be related to {med_name}. Please monitor.",
+                         "type": "warning"
+                     })
     
-    # PERSONALIZED: Diabetes management
-    if any('metformin' in med for med in current_meds):
+    # 2. General Severe Symptoms Warning
+    for symp_name, severity in recent_symptoms.items():
+        if severity in ['severe', 'critical']:
+            recommendations.append({
+                 "title": f"High Severity Symptom",
+                 "message": f"You logged a {severity} {symp_name}. Consider contacting your healthcare provider.",
+                 "type": "error"
+            })
+            
+    # 3. Missed Meds Analysis from Timeline
+    missed_count = sum(1 for item in timeline if item.get('type') == 'event' and 'missed' in str(item.get('data', {}).get('event_type', '')).lower())
+    if missed_count > 0:
         recommendations.append({
-            "title": "Activity Goal",
-            "message": "To optimize Metformin effectiveness, aim for a 15-minute walk after your largest meal today.",
+             "title": "Adherence Alert",
+             "message": f"You missed {missed_count} medication doses recently. Consistency is critical for your treatment plan.",
+             "type": "warning"
+        })
+        
+    # 4. Condition Management Tips
+    for cond in patient_data.get('conditions', []):
+        c_name = cond.get('name', 'Unknown')
+        recommendations.append({
+            "title": f"Managing {c_name}",
+            "message": f"Stay consistent with your care plan for {c_name}. Track specific symptoms daily.",
             "type": "info"
         })
-    
-    # PERSONALIZED: Cognitive support
-    if any('donepezil' in med or 'memantine' in med for med in current_meds):
-        if 'confusion' in recent_symptoms or 'forgetfulness' in recent_symptoms:
-            recommendations.append({
-                "title": "Care Strategy",
-                "message": "Recent confusion noted. Suggest maintaining a consistent daily schedule and using visual cues.",
-                "type": "warning"
-            })
-        else:
-            recommendations.append({
-                "title": "Cognitive Maintenance",
-                "message": "Engage in cognitive exercises like puzzles or reminiscence therapy today.",
-                "type": "info"
-            })
-    
-    # PERSONALIZED: Sleep hygiene
-    if 'sleep disturbance' in recent_symptoms:
-        if 'melatonin' in current_meds:
-            recommendations.append({
-                "title": "Sleep Protocol",
-                "message": "Consistent Melatonin timing is key. Ensure a dark, quiet environment 60 mins before bed.",
-                "type": "warning"
-            })
-    
-    # PERSONALIZED: Hypertension
-    if 'hypertension' in conditions:
-         if 'dizziness' in recent_symptoms:
-            recommendations.append({
-                "title": "BP Monitoring Required",
-                "message": "Hypertension + Dizziness detected. Please check and log blood pressure today.",
-                "type": "error"
-            })
-    
-    # PERSONALIZED: Pain management
-    if 'aspirin' in current_meds:
+        
+    # 5. Generic Health Fallback (Dynamic based on score)
+    if health_score >= 85:
         recommendations.append({
-            "title": "Health Tip",
-            "message": "Aspirin regimen active. Moderate physical activity is recommended for cardiovascular health.",
+            "title": "Excellent Baseline",
+            "message": "Your health metrics look great. Keep up your current activity levels and medication adherence.",
             "type": "success"
         })
-    
-    # PERSONALIZED: Nausea
-    if 'nausea' in recent_symptoms:
+    elif health_score >= 70:
         recommendations.append({
-            "title": "Medication Administration",
-            "message": "For recent nausea: Take oral medications with a small meal to reduce gastric irritation.",
+             "title": "Daily Health Goal",
+             "message": "Ensure adequate hydration (1.5 - 2L) and light activity to support overall wellness.",
+             "type": "success"
+        })
+    elif health_score >= 50:
+        recommendations.append({
+            "title": "Health Needs Attention",
+            "message": "We have detected some underlying health risks in your profile. Please monitor your daily symptoms closely.",
             "type": "warning"
         })
+    else:
+        recommendations.append({
+            "title": "Critical Intervention Needed",
+            "message": "Your health metrics are critically low. Please prioritize a consultation with your primary physician.",
+            "type": "error"
+        })
     
-    # General hydration
-    recommendations.append({
-        "title": "Hydration Status",
-        "message": "Ensure adequate water intake (1.5 - 2L) to support medication metabolism.",
-        "type": "info"
-    })
-    
+    # Deduplicate to avoid spamming the same insight twice
+    unique_rec_titles = set()
+    final_recs = []
+    for r in recommendations:
+        if r['title'] not in unique_rec_titles:
+            unique_rec_titles.add(r['title'])
+            final_recs.append(r)
+            
     # Display top 4 most relevant recommendations
-    if recommendations:
-        for rec in recommendations[:4]:
+    if final_recs:
+        for rec in final_recs[:4]:
             if rec["type"] == "warning":
                 st.warning(f"**{rec['title']}**\n\n{rec['message']}")
             elif rec["type"] == "error":
@@ -325,51 +388,6 @@ with right_col:
     else:
         st.success("No critical recommendations.")
     
-    st.markdown("---")
-    
-    # Health Score Gauge
-    st.subheader("Health Score")
-    
-    # Determine color based on score
-    if health_score >= 80:
-        bar_color = "green"
-    elif health_score >= 60:
-        bar_color = "orange"
-    else:
-        bar_color = "red"
-    
-    fig = go.Figure(go.Indicator(
-        mode="gauge+number",
-        value=health_score,
-        domain={'x': [0, 1], 'y': [0, 1]},
-        gauge={
-            'axis': {'range': [None, 100]},
-            'bar': {'color': bar_color},
-            'steps': [
-                {'range': [0, 50], 'color': "rgba(255,0,0,0.1)"},
-                {'range': [50, 75], 'color': "rgba(255,165,0,0.1)"},
-                {'range': [75, 100], 'color': "rgba(0,255,0,0.1)"}
-            ],
-            'threshold': {
-                'line': {'color': "darkgreen", 'width': 4},
-                'thickness': 0.75,
-                'value': 90
-            }
-        }
-    ))
-    
-    fig.update_layout(height=200, margin=dict(l=20, r=20, t=20, b=20))
-    st.plotly_chart(fig, use_container_width=True)
-    
-    st.caption(f"""
-    **Score Factors:**
-    - Symptom severity
-    - Medication count
-    - Recent health events
-    """)
-    
-    st.markdown("---")
-    
     # Conditions list
     st.subheader("Diagnosed Conditions")
     
@@ -377,8 +395,6 @@ with right_col:
     if conditions:
         for condition in conditions:
             st.markdown(f"**{condition.get('name', 'Unknown')}**")
-            if condition.get('icd10_code'):
-                st.caption(f"ICD-10: {condition.get('icd10_code')}")
     else:
         st.info("No conditions on record")
 

@@ -12,10 +12,6 @@ load_dotenv()
 class Settings(BaseSettings):
     """Application settings loaded from environment variables."""
     
-    # Google Gemini API
-    google_api_key: str = os.getenv("GOOGLE_API_KEY")
-    gemini_model: str = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
-    
     # Neo4j Configuration
     neo4j_uri: str = os.getenv("NEO4J_URI")
     neo4j_user: str = os.getenv("NEO4J_USER")
@@ -33,6 +29,9 @@ class Settings(BaseSettings):
     # Agent Settings
     agent_temperature: float = float(os.getenv("AGENT_TEMPERATURE", "0.7"))
     max_graph_queries: int = int(os.getenv("MAX_GRAPH_QUERIES", "5"))
+
+    ollama_url: str = os.getenv("OLLAMA_URL", "http://localhost:11434/api/chat")
+    ollama_model: str = os.getenv("OLLAMA_MODEL", "qwen3:8b")
     
     class Config:
         env_file = ".env"

@@ -12,7 +12,6 @@ class Condition(BaseModel):
     """Medical condition model."""
     
     name: str = Field(..., description="Condition name (e.g., 'Hypertension')")
-    icd10_code: str = Field(..., description="ICD-10 diagnosis code")
     diagnosed_date: datetime = Field(..., description="Date of diagnosis")
     severity: str = Field(default="moderate", description="Severity level: mild, moderate, severe")
     notes: Optional[str] = Field(None, description="Additional notes about the condition")
@@ -21,7 +20,6 @@ class Condition(BaseModel):
         json_schema_extra = {
             "example": {
                 "name": "Hypertension",
-                "icd10_code": "I10",
                 "diagnosed_date": "2020-03-15T00:00:00",
                 "severity": "moderate",
                 "notes": "Controlled with medication"
@@ -51,7 +49,6 @@ class Patient(BaseModel):
                 "conditions": [
                     {
                         "name": "Hypertension",
-                        "icd10_code": "I10",
                         "diagnosed_date": "2020-03-15T00:00:00",
                         "severity": "moderate"
                     }

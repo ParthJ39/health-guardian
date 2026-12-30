@@ -9,21 +9,18 @@
     "conditions": [
       {
         "name": "Alzheimer's disease, probable",
-        "icd10_code": "G30.9",
         "diagnosed_date": "2022-08-15T00:00:00",
         "severity": "moderate",
         "notes": "Progressive short-term memory loss and word-finding difficulty; occasional disorientation outside home; increased need for supervision in evenings."
       },
       {
         "name": "Major neurocognitive disorder due to Alzheimer's disease",
-        "icd10_code": "F02.80",
         "diagnosed_date": "2022-08-15T00:00:00",
         "severity": "moderate",
         "notes": "Sundowning with restlessness and repetitive questioning typically 17:30-20:30; worsens with fatigue and loud environments."
       },
       {
         "name": "Hypertension",
-        "icd10_code": "I10",
         "diagnosed_date": "2016-05-10T00:00:00",
         "severity": "controlled",
         "notes": "Home BP generally 125-135/75-85 on medication."
@@ -36,7 +33,9 @@
         "dosage": "10mg",
         "frequency": "Once daily",
         "route": "oral",
-        "time_schedule": ["21:00"],
+        "time_schedule": [
+          "21:00"
+        ],
         "start_date": "2022-09-01T00:00:00",
         "purpose": "Cognitive symptoms (Alzheimer's)",
         "prescribing_doctor": "Dr. Kunal Mehta"
@@ -47,7 +46,10 @@
         "dosage": "10mg",
         "frequency": "Twice daily",
         "route": "oral",
-        "time_schedule": ["09:00", "21:00"],
+        "time_schedule": [
+          "09:00",
+          "21:00"
+        ],
         "start_date": "2023-03-20T00:00:00",
         "purpose": "Moderate Alzheimer's symptoms",
         "prescribing_doctor": "Dr. Kunal Mehta"
@@ -58,7 +60,9 @@
         "dosage": "5mg",
         "frequency": "Once daily",
         "route": "oral",
-        "time_schedule": ["09:00"],
+        "time_schedule": [
+          "09:00"
+        ],
         "start_date": "2016-05-10T00:00:00",
         "purpose": "Blood pressure control",
         "prescribing_doctor": "Dr. Ananya Deshmukh"
@@ -69,7 +73,9 @@
         "dosage": "3mg",
         "frequency": "Once daily (as needed)",
         "route": "oral",
-        "time_schedule": ["21:30"],
+        "time_schedule": [
+          "21:30"
+        ],
         "start_date": "2025-10-05T00:00:00",
         "purpose": "Sleep onset and evening agitation support",
         "prescribing_doctor": "Dr. Riya Kapoor"
@@ -177,7 +183,10 @@
         "description": "Took morning medications",
         "alert_level": "low",
         "metadata": {
-          "medications": ["Memantine", "Amlodipine"],
+          "medications": [
+            "Memantine",
+            "Amlodipine"
+          ],
           "on_time": true
         }
       }

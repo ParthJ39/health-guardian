@@ -38,7 +38,7 @@ def render_patient_selector():
         key="patient_selector"
     )
     
-    # Update if changed
+    # Update if an existing patient is changed
     selected_id = patient_options[selected_label]
     if selected_id != current_patient_id:
         SessionManager.set_patient_id(selected_id)

@@ -9,7 +9,7 @@ from backend.agents.tools.graph_tool import get_graph_tool
 from backend.agents.tools.entity_extractor import get_entity_extractor
 from backend.agents.tools.alert_checker import get_alert_checker
 from backend.agents.prompts.system_prompts import GUARDIAN_SYSTEM_INSTRUCTION
-from backend.services.gemini_service import get_gemini_service
+from backend.services.llm_service import get_llm_service
 from backend.services.neo4j_service import get_neo4j_service
 
 logger = logging.getLogger(__name__)
@@ -26,7 +26,7 @@ class GuardianAgent:
         self.graph_tool = get_graph_tool()
         self.entity_extractor = get_entity_extractor()
         self.alert_checker = get_alert_checker()
-        self.gemini = get_gemini_service()
+        self.gemini = get_llm_service()
         self.neo4j = get_neo4j_service()
         
         logger.info("Guardian Agent initialized with all tools")
@@ -57,12 +57,15 @@ class GuardianAgent:
             logger.info("Step 2: Querying knowledge graph...")
             context = {}
             
-            # Get patient medications
+            # Get patient medications and conditions
             med_result = self.graph_tool.execute(
                 query_type="get_medications",
                 patient_id=patient_id
             )
             context['current_medications'] = med_result.get('medications', [])
+            
+            patient_profile = self.neo4j.get_patient(patient_id)
+            context['conditions'] = patient_profile.get('conditions', []) if patient_profile else []
             
             # Check for side effects if symptoms present
             side_effects_found = []
@@ -169,6 +172,118 @@ class GuardianAgent:
                 'status': 'error',
                 'message': "I encountered an error processing your message. Please try again.",
                 'error': str(e)
+            }
+
+    async def process_message_stream(
+        self,
+        user_message: str,
+        patient_id: str = "PAT001",
+        chat_history: list = []
+    ):
+        """Process a user message and stream the response back chunk by chunk.
+        
+        Yields dictionaries with type ('metadata' or 'content' or 'error') and data.
+        """
+        logger.info(f"Stream-Processing message for patient {patient_id}: {user_message[:50]}...")
+        
+        try:
+            # Step 1: Extract entities
+            logger.info("Step 1: Extracting entities...")
+            entities = await self.entity_extractor.execute(user_message)
+            
+            # Step 2: Query graph for context
+            logger.info("Step 2: Querying knowledge graph...")
+            context = {}
+            # Get patient medications and conditions
+            med_result = self.graph_tool.execute(query_type="get_medications", patient_id=patient_id)
+            context['current_medications'] = med_result.get('medications', [])
+            
+            patient_profile = self.neo4j.get_patient(patient_id)
+            context['conditions'] = patient_profile.get('conditions', []) if patient_profile else []
+            
+            side_effects_found = []
+            for symptom in entities.get('symptoms', []):
+                symptom_name = symptom.get('name', '').lower()
+                for med in context['current_medications']:
+                    med_name = med.get('name')
+                    if med_name:
+                        se_result = self.graph_tool.execute(query_type="get_side_effects", medication_name=med_name)
+                        side_effects = se_result.get('side_effects', [])
+                        if any(symptom_name in se.lower() for se in side_effects):
+                            side_effects_found.append({
+                                'medication': med_name, 'symptom': symptom_name, 'known_side_effect': True
+                            })
+            context['potential_side_effects'] = side_effects_found
+            
+            # Step 3: Check alert levels for symptoms
+            logger.info("Step 3: Checking alert levels...")
+            alerts = []
+            for symptom in entities.get('symptoms', []):
+                alert_result = self.alert_checker.execute(
+                    symptom=symptom.get('name'), severity=symptom.get('severity'),
+                    context={'original_text': user_message},
+                    medications=[m.get('name') for m in context['current_medications']]
+                )
+                alerts.append(alert_result)
+            context['alerts'] = alerts
+            
+            # Step 4: Log to graph
+            logger.info("Step 4: Logging to graph...")
+            logged_items = []
+            for symptom in entities.get('symptoms', []):
+                try:
+                    symptom_data = {
+                        'name': symptom.get('name'), 'severity': symptom.get('severity', 'moderate'),
+                        'description': user_message, 'context': symptom.get('context', '')
+                    }
+                    self.neo4j.log_symptom(patient_id, symptom_data)
+                    logged_items.append(f"symptom: {symptom.get('name')}")
+                except Exception as e:
+                    logger.error(f"Error logging symptom: {e}")
+            for medication in entities.get('medications', []):
+                try:
+                    event_data = {
+                        'event_type': f"medication_{medication.get('action', 'mentioned')}",
+                        'description': f"{medication.get('action', 'Mentioned')} {medication.get('name')}",
+                        'alert_level': 'medium' if medication.get('action') in ['missed', 'forgot'] else 'low',
+                        'metadata': medication
+                    }
+                    self.neo4j.log_event(patient_id, event_data)
+                    logged_items.append(f"medication event: {medication.get('name')}")
+                except Exception as e:
+                    logger.error(f"Error logging medication event: {e}")
+            
+            # Yield the metadata immediately
+            metadata = {
+                'status': 'success',
+                'entities': entities,
+                'logged': logged_items,
+                'context': {
+                    'medication_count': len(context['current_medications']),
+                    'potential_side_effects': side_effects_found,
+                    'alerts': alerts,
+                    'highest_alert': max([a.get('alert_level', 'low') for a in alerts] + ['low'])
+                }
+            }
+            yield {"type": "metadata", "data": metadata}
+            
+            # Step 5: Stream AI response
+            logger.info("Step 5: Streaming AI response...")
+            async for chunk in self.gemini.generate_response_stream(
+                user_message=user_message,
+                context=context,
+                system_instruction=GUARDIAN_SYSTEM_INSTRUCTION,
+                chat_history=chat_history
+            ):
+                yield {"type": "content", "data": chunk}
+                
+        except Exception as e:
+            logger.error(f"Error process streaming message: {e}")
+            import traceback
+            traceback.print_exc()
+            yield {
+                "type": "error", 
+                "data": {"status": "error", "message": "I encountered an error processing your message. Please try again."}
             }
 
 

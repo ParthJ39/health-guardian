@@ -71,14 +71,14 @@ with tab2:
                 
                 with col_a:
                     st.write(f"**Description:** {condition.get('description', 'N/A')}")
+                    if condition.get('notes'):
+                        st.write(f"**Notes:** {condition.get('notes')}")
                     if 'diagnosed_date' in condition:
-                        st.write(f"**Diagnosed:** {condition.get('diagnosed_date', 'N/A')}")
+                        st.write(f"**Diagnosed:** {str(condition.get('diagnosed_date'))[:10]}")
                 
                 with col_b:
                     if 'severity' in condition:
                         st.write(f"**Severity:** {condition.get('severity', 'N/A')}")
-                    if 'icd10_code' in condition:
-                        st.write(f"**ICD-10:** {condition.get('icd10_code', 'N/A')}")
                 
                 with col_c:
                     if st.button("🗑️", key=f"del_cond_{i}", help="Delete condition"):
@@ -102,8 +102,14 @@ with tab2:
     # Add condition form
     with st.expander("Add New Condition", expanded=False):
         with st.form("add_condition_form"):
-            cond_name = st.text_input("Condition Name*")
-            cond_severity = st.selectbox("Severity", ["mild", "moderate", "severe"])
+            cond_name = st.text_input("Condition Name*", help="The formal medical name of the disease or diagnosis (e.g., Hypertension, Type 2 Diabetes)")
+            col_sev, col_date = st.columns(2)
+            with col_sev:
+                cond_severity = st.selectbox("Severity", ["mild", "moderate", "severe"], help="How much does this currently impact your daily life?")
+            with col_date:
+                cond_date = st.date_input("Diagnosed Date", help="When did a doctor officially diagnose this?")
+                
+            cond_notes = st.text_area("Clinical Notes (Optional)", help="Any extra details, triggers, or specific symptoms associated with this condition?")
             
             submitted = st.form_submit_button("Add Condition")
             
@@ -112,11 +118,16 @@ with tab2:
                     st.error("Condition name is required")
                 else:
                     try:
+                        # Convert Date to ISO string expected by Pydantic datetime
+                        dt_iso = datetime.combine(cond_date, datetime.min.time()).isoformat()
+                        
                         response = requests.post(
                             f"http://localhost:8000/api/patient/{patient_id}/conditions",
                             json={
                                 "name": cond_name,
                                 "severity": cond_severity,
+                                "diagnosed_date": dt_iso,
+                                "notes": cond_notes,
                                 "status": "active"
                             },
                             timeout=5
@@ -139,13 +150,23 @@ with tab3:
                 col1, col2, col3 = st.columns([3, 3, 1])
                 
                 with col1:
+                    st.write(f"**Generic Name:** {med.get('generic_name', 'N/A')}")
                     st.write(f"**Dosage:** {med.get('dosage', 'N/A')}")
+                    st.write(f"**Route:** {med.get('route', 'oral')}")
                     st.write(f"**Frequency:** {med.get('frequency', 'N/A')}")
+                    if med.get('time_schedule'):
+                        st.write(f"**Schedule:** {', '.join(med.get('time_schedule', []))}")
                 
                 with col2:
                     st.write(f"**Purpose:** {med.get('purpose', 'N/A')}")
                     if 'start_date' in med:
-                        st.caption(f"Started: {str(med.get('start_date'))[:10]}")
+                        st.write(f"**Started:** {str(med.get('start_date'))[:10]}")
+                    if med.get('prescribing_doctor'):
+                        st.write(f"**Doctor:** {med.get('prescribing_doctor')}")
+                    if med.get('side_effects'):
+                        st.write(f"**Known Side Effects:** {', '.join(med.get('side_effects', []))}")
+                    if med.get('pharmacy_notes'):
+                        st.write(f"**Notes:** {med.get('pharmacy_notes')}")
                 
                 with col3:
                     if st.button("Delete", key=f"del_med_{i}", type="primary"):
@@ -169,38 +190,68 @@ with tab3:
     # Add medication form
     with st.expander("Add New Medication", expanded=False):
         with st.form("add_medication_form"):
-            med_name = st.text_input("Medication Name*")
-            col_a, col_b = st.columns(2)
+            st.subheader("Medication Details")
+            col_name, col_gen = st.columns(2)
+            with col_name:
+                med_name = st.text_input("Brand Name*", help="The commercial name on the bottle (e.g., Tylenol, Lipitor)")
+            with col_gen:
+                generic_name = st.text_input("Generic Name*", help="The active chemical ingredient (e.g., Acetaminophen, Atorvastatin)")
+                
+            col_dos, col_freq = st.columns(2)
+            with col_dos:
+                dosage = st.text_input("Dosage*", help="The strength of the pill (e.g., 10mg, 500mg)")
+            with col_freq:
+                frequency = st.selectbox("Frequency*", [
+                    "Once daily", "Twice daily", "Three times daily", 
+                    "As needed", "Every other day", "Weekly"
+                ], help="How often this medication should be taken")
+                
+            col_route, col_time = st.columns(2)
+            with col_route:
+                route = st.selectbox("Route", ["oral", "topical", "injection", "inhaled", "sublingual", "other"], help="How the medication enters the body (e.g., oral = swallowed pill)")
+            with col_time:
+                time_schedule_str = st.text_input("Time Schedule", help="Comma separated times (e.g. 08:00, 20:00)")
+                
+            purpose = st.text_input("Purpose / Treatment For*", help="What medical condition does this medication treat?")
             
-            with col_a:
-                dosage = st.text_input("Dosage (e.g., 10mg)")
-                frequency = st.selectbox("Frequency", [
-                    "Once daily",
-                    "Twice daily",
-                    "Three times daily",
-                    "As needed",
-                    "Every other day",
-                    "Weekly"
-                ])
-            
-            with col_b:
-                purpose = st.text_input("Purpose")
+            col_start, col_doc = st.columns(2)
+            with col_start:
+                start_date = st.date_input("Start Date", help="When did you start taking this medication?")
+            with col_doc:
+                prescribing_doctor = st.text_input("Prescribing Doctor (Optional)", help="Which doctor prescribed this to you?")
+                
+            side_effects_str = st.text_input("Known Side Effects (Optional)", help="Comma separated signs to watch out for (e.g. Nausea, Dizziness)")
+            pharmacy_notes = st.text_area("Pharmacy/Special Instructions (Optional)", help="Any special rules? (e.g., Take with food, Do not crush)")
             
             submitted = st.form_submit_button("Add Medication")
             
             if submitted:
-                if not med_name or not dosage:
-                    st.error("Medication name and dosage are required")
+                if not med_name or not generic_name or not dosage or not purpose:
+                    st.error("Please fill in all required fields marked with *")
                 else:
                     try:
+                        # Clean up comma separated list inputs
+                        time_arr = [t.strip() for t in time_schedule_str.split(',')] if time_schedule_str else []
+                        se_arr = [s.strip() for s in side_effects_str.split(',')] if side_effects_str else []
+                        dt_iso = datetime.combine(start_date, datetime.min.time()).isoformat()
+                        
+                        payload = {
+                            "name": med_name,
+                            "generic_name": generic_name,
+                            "dosage": dosage,
+                            "frequency": frequency,
+                            "route": route,
+                            "time_schedule": time_arr,
+                            "start_date": dt_iso,
+                            "purpose": purpose,
+                            "side_effects": se_arr,
+                            "prescribing_doctor": prescribing_doctor,
+                            "pharmacy_notes": pharmacy_notes
+                        }
+                        
                         response = requests.post(
                             f"http://localhost:8000/api/patient/{patient_id}/medications",
-                            json={
-                                "name": med_name,
-                                "dosage": dosage,
-                                "frequency": frequency,
-                                "purpose": purpose
-                            },
+                            json=payload,
                             timeout=5
                         )
                         

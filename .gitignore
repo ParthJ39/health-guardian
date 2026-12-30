@@ -1,1 +1,23 @@
+#Python
 __pycache__
+test_ollama.py
+
+#Environment Variables
+.env 
+
+# OS
+.DS_Store
+
+#logs
+*.log
+
+# Reports
+generated_reports/
+*.pdf
+
+# Temporary files
+tmp/
+temp/
+
+# Ipynb
+testing.ipynb
