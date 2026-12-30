@@ -327,8 +327,8 @@ requirements.txt
 
 ### Install
 ```bash
-git clone <repo-url>
-cd gdg-mumbai-health-guardian
+git clone https://github.com/ParthJ39/health-guardian.git
+cd health-guardian
 
 conda activate base
 
