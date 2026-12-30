@@ -1,5 +1,6 @@
 #Python
 __pycache__
+.venv/
 test_ollama.py
 
 #Environment Variables
@@ -21,3 +22,11 @@ temp/
 
 # Ipynb
 testing.ipynb
+# Local tooling and design notes, not needed to run the app
+.claude/
+.impeccable/
+AGENTS.md
+CLAUDE.md
+DESIGN.md
+PRODUCT.md
+web/README.md

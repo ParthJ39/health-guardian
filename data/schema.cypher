@@ -85,84 +85,85 @@ FOR (e:Event) ON (e.type);
 // - (:Symptom)-[:RELATED_TO]->(:SideEffect)
 
 // ==================== INITIAL REFERENCE DATA ====================
+// Each statement runs on its own, so nodes are always matched by name here.
+// Variables from one statement do not exist in the next.
 
-// Create common side effects
-MERGE (se1:SideEffect {name: 'Dizziness', frequency: 'common', severity: 'moderate'})
-MERGE (se2:SideEffect {name: 'Nausea', frequency: 'common', severity: 'mild'})
-MERGE (se3:SideEffect {name: 'Headache', frequency: 'common', severity: 'mild'})
-MERGE (se4:SideEffect {name: 'Fatigue', frequency: 'common', severity: 'moderate'})
-MERGE (se5:SideEffect {name: 'Dry cough', frequency: 'common', severity: 'mild'})
-MERGE (se6:SideEffect {name: 'Diarrhea', frequency: 'common', severity: 'mild'})
-MERGE (se7:SideEffect {name: 'Stomach upset', frequency: 'common', severity: 'mild'})
-MERGE (se8:SideEffect {name: 'Insomnia', frequency: 'uncommon', severity: 'moderate'})
-MERGE (se9:SideEffect {name: 'Muscle pain', frequency: 'common', severity: 'moderate'})
-MERGE (se10:SideEffect {name: 'Rash', frequency: 'uncommon', severity: 'moderate'});
+// Side effects
+UNWIND [
+    ['Dizziness', 'common', 'moderate'],
+    ['Nausea', 'common', 'mild'],
+    ['Headache', 'common', 'mild'],
+    ['Fatigue', 'common', 'moderate'],
+    ['Dry cough', 'common', 'mild'],
+    ['Diarrhea', 'common', 'mild'],
+    ['Stomach upset', 'common', 'mild'],
+    ['Insomnia', 'uncommon', 'moderate'],
+    ['Muscle pain', 'common', 'moderate'],
+    ['Rash', 'uncommon', 'moderate'],
+    ['Constipation', 'common', 'mild'],
+    ['Ankle swelling', 'common', 'moderate'],
+    ['Drowsiness', 'common', 'mild'],
+    ['Confusion', 'uncommon', 'moderate']
+] AS row
+MERGE (s:SideEffect {name: row[0]})
+SET s.frequency = row[1], s.severity = row[2];
 
-// Create common chronic conditions
-MERGE (c1:Condition {name: 'Hypertension', icd10_code: 'I10', description: 'High blood pressure'})
-MERGE (c2:Condition {name: 'Type 2 Diabetes', icd10_code: 'E11', description: 'Diabetes mellitus type 2'})
-MERGE (c3:Condition {name: 'Heart Disease', icd10_code: 'I25', description: 'Chronic ischemic heart disease'})
-MERGE (c4:Condition {name: 'Asthma', icd10_code: 'J45', description: 'Asthma'})
-MERGE (c5:Condition {name: 'Arthritis', icd10_code: 'M19', description: 'Osteoarthritis'});
+// Conditions
+UNWIND [
+    ['Hypertension', 'I10', 'High blood pressure'],
+    ['Type 2 Diabetes', 'E11', 'Diabetes mellitus type 2'],
+    ['Heart Disease', 'I25', 'Chronic ischemic heart disease'],
+    ['Asthma', 'J45', 'Asthma'],
+    ['Arthritis', 'M19', 'Osteoarthritis']
+] AS row
+MERGE (c:Condition {name: row[0]})
+SET c.icd10_code = row[1], c.description = row[2];
 
-// Create common medications with side effects
-MERGE (m1:Medication {
-    name: 'Lisinopril',
-    generic_name: 'Lisinopril',
-    dosage: '10mg',
-    frequency: 'Once daily',
-    route: 'oral',
-    purpose: 'Blood pressure control'
-})
-MERGE (m1)-[:CAUSES {probability: 'common'}]->(se1)  // Dizziness
-MERGE (m1)-[:CAUSES {probability: 'common'}]->(se5)  // Dry cough
-MERGE (m1)-[:CAUSES {probability: 'common'}]->(se4); // Fatigue
+// Medications
+UNWIND [
+    ['Lisinopril', 'Lisinopril', '10mg', 'Once daily', 'Blood pressure control'],
+    ['Metformin', 'Metformin HCL', '500mg', 'Twice daily', 'Blood sugar control'],
+    ['Simvastatin', 'Simvastatin', '20mg', 'Once daily', 'Cholesterol control'],
+    ['Aspirin', 'Acetylsalicylic acid', '81mg', 'Once daily', 'Blood thinner'],
+    ['Donepezil', 'Donepezil', '10mg', 'Once daily', 'Cognitive symptoms (Alzheimer\'s)'],
+    ['Memantine', 'Memantine', '10mg', 'Twice daily', 'Moderate Alzheimer\'s symptoms'],
+    ['Amlodipine', 'Amlodipine', '5mg', 'Once daily', 'Blood pressure control'],
+    ['Melatonin', 'Melatonin', '3mg', 'Once daily (as needed)', 'Sleep onset and evening agitation support']
+] AS row
+MERGE (m:Medication {name: row[0]})
+SET m.generic_name = row[1], m.dosage = row[2], m.frequency = row[3],
+    m.route = 'oral', m.purpose = row[4];
 
-MERGE (m2:Medication {
-    name: 'Metformin',
-    generic_name: 'Metformin HCL',
-    dosage: '500mg',
-    frequency: 'Twice daily',
-    route: 'oral',
-    purpose: 'Blood sugar control'
-})
-MERGE (m2)-[:CAUSES {probability: 'common'}]->(se2)  // Nausea
-MERGE (m2)-[:CAUSES {probability: 'common'}]->(se6)  // Diarrhea
-MERGE (m2)-[:CAUSES {probability: 'common'}]->(se7); // Stomach upset
+// Medication -> side effects (demo subset, not a clinical reference)
+UNWIND [
+    ['Lisinopril', ['Dizziness', 'Dry cough', 'Fatigue', 'Headache']],
+    ['Metformin', ['Nausea', 'Diarrhea', 'Stomach upset']],
+    ['Simvastatin', ['Muscle pain', 'Headache']],
+    ['Aspirin', ['Stomach upset', 'Nausea']],
+    ['Donepezil', ['Nausea', 'Diarrhea', 'Insomnia', 'Fatigue', 'Dizziness']],
+    ['Memantine', ['Dizziness', 'Headache', 'Constipation', 'Confusion']],
+    ['Amlodipine', ['Ankle swelling', 'Dizziness', 'Fatigue', 'Headache']],
+    ['Melatonin', ['Drowsiness', 'Headache', 'Dizziness']]
+] AS row
+MATCH (m:Medication {name: row[0]})
+UNWIND row[1] AS effect
+MATCH (s:SideEffect {name: effect})
+MERGE (m)-[r:CAUSES]->(s)
+SET r.probability = s.frequency;
 
-MERGE (m3:Medication {
-    name: 'Simvastatin',
-    generic_name: 'Simvastatin',
-    dosage: '20mg',
-    frequency: 'Once daily',
-    route: 'oral',
-    purpose: 'Cholesterol control'
-})
-MERGE (m3)-[:CAUSES {probability: 'common'}]->(se9)  // Muscle pain
-MERGE (m3)-[:CAUSES {probability: 'common'}]->(se3); // Headache
+// Interactions, stored in both directions so lookup order does not matter
+UNWIND [['Lisinopril', 'Aspirin'], ['Aspirin', 'Lisinopril']] AS pair
+MATCH (a:Medication {name: pair[0]}), (b:Medication {name: pair[1]})
+MERGE (a)-[r:INTERACTS_WITH]->(b)
+SET r.severity = 'moderate',
+    r.description = 'Aspirin may reduce the effectiveness of Lisinopril in lowering blood pressure';
 
-MERGE (m4:Medication {
-    name: 'Aspirin',
-    generic_name: 'Acetylsalicylic acid',
-    dosage: '81mg',
-    frequency: 'Once daily',
-    route: 'oral',
-    purpose: 'Blood thinner'
-})
-MERGE (m4)-[:CAUSES {probability: 'common'}]->(se7); // Stomach upset
-
-// Create medication interactions
-MERGE (m1)-[:INTERACTS_WITH {
-    severity: 'moderate',
-    description: 'Aspirin may reduce the effectiveness of Lisinopril in lowering blood pressure'
-}]->(m4);
-
-MERGE (m4)-[:INTERACTS_WITH {
-    severity: 'moderate',
-    description: 'Aspirin may reduce the effectiveness of Lisinopril in lowering blood pressure'
-}]->(m1);
-
-// Link conditions to treatments
-MERGE (c1)-[:TREATED_BY]->(m1);  // Hypertension -> Lisinopril
-MERGE (c2)-[:TREATED_BY]->(m2);  // Diabetes -> Metformin
-MERGE (c3)-[:TREATED_BY]->(m4);  // Heart Disease -> Aspirin
+// Condition -> treatments
+UNWIND [
+    ['Hypertension', 'Lisinopril'],
+    ['Hypertension', 'Amlodipine'],
+    ['Type 2 Diabetes', 'Metformin'],
+    ['Heart Disease', 'Aspirin']
+] AS row
+MATCH (c:Condition {name: row[0]}), (m:Medication {name: row[1]})
+MERGE (c)-[:TREATED_BY]->(m);

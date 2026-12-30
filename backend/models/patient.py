@@ -38,6 +38,7 @@ class Patient(BaseModel):
     created_at: datetime = Field(default_factory=datetime.now, description="Profile creation timestamp")
     updated_at: Optional[datetime] = Field(None, description="Last update timestamp")
     emergency_contact: Optional[str] = Field(None, description="Emergency contact information")
+    care_circle: List[str] = Field(default_factory=list, description="Family members and carers who log for this patient")
     
     class Config:
         json_schema_extra = {

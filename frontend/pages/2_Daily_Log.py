@@ -14,6 +14,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
 from frontend.utils.api_client import get_api_client
+from frontend.utils.config import API_BASE_URL, WS_BASE_URL
 from frontend.utils.session_manager import SessionManager
 from frontend.utils.styles import apply_custom_css
 
@@ -96,7 +97,7 @@ if audio_value:
             files = {"file": ("voice_note.wav", audio_bytes, "audio/wav")}
             
             response = requests.post(
-                "http://localhost:8000/api/transcribe",
+                f"{API_BASE_URL}/api/transcribe",
                 files=files,
                 timeout=30
             )
@@ -206,7 +207,7 @@ if user_input:
                         st.session_state.ws_session_id = str(uuid.uuid4())
                         
                     if "ws_connection" not in st.session_state or st.session_state.ws_connection is None:
-                        st.session_state.ws_connection = connect(f"ws://localhost:8000/ws/chat/{st.session_state.ws_session_id}")
+                        st.session_state.ws_connection = connect(f"{WS_BASE_URL}/ws/chat/{st.session_state.ws_session_id}")
                         
                     websocket = st.session_state.ws_connection
                     
@@ -218,7 +219,7 @@ if user_input:
                             "chat_history": history
                         }))
                     except Exception:
-                        st.session_state.ws_connection = connect(f"ws://localhost:8000/ws/chat/{st.session_state.ws_session_id}")
+                        st.session_state.ws_connection = connect(f"{WS_BASE_URL}/ws/chat/{st.session_state.ws_session_id}")
                         websocket = st.session_state.ws_connection
                         websocket.send(json.dumps({
                             "message": user_input,

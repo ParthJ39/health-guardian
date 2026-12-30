@@ -32,7 +32,7 @@ settings = get_settings()
 # Create FastAPI app
 app = FastAPI(
     title="Family Health Guardian API",
-    description="Backend API for intelligent health monitoring with Gemini and Neo4j",
+    description="Backend API for intelligent health monitoring with OpenAI and Neo4j",
     version="1.0.0"
 )
 
@@ -339,7 +339,7 @@ async def log_symptom(patient_id: str, symptom: SymptomCreate):
     Returns:
         Created symptom
     """
-    symptom_data = symptom.dict()
+    symptom_data = {k: v for k, v in symptom.dict().items() if v is not None}
     symptom_data.pop('patient_id', None)
     
     logged_symptom = neo4j_service.log_symptom(patient_id, symptom_data)
@@ -383,7 +383,7 @@ async def log_event(patient_id: str, event: EventCreate):
     Returns:
         Created event
     """
-    event_data = event.dict()
+    event_data = {k: v for k, v in event.dict().items() if v is not None}
     event_data.pop('patient_id', None)
     
     logged_event = neo4j_service.log_event(patient_id, event_data)
@@ -429,7 +429,11 @@ async def upload_prescription(file: UploadFile = File(...)):
     image_bytes = await file.read()
     
     # Process with LLM
-    prescription_data = await llm_service.process_image(image_bytes, file.content_type)
+    try:
+        prescription_data = await llm_service.process_image(image_bytes, file.content_type)
+    except Exception as e:
+        logger.error(f"Prescription reading failed: {e}")
+        raise HTTPException(status_code=502, detail="Could not read the prescription image")
     
     return {
         "status": "success",
@@ -465,7 +469,7 @@ async def generate_report(patient_id: str, start_date: str, end_date: str, forma
     timeline = neo4j_service.get_patient_timeline(patient_id, 30)
     
     # Generate AI summary
-    summary = llm_service.generate_summary(symptoms, "symptom_analysis")
+    summary = await llm_service.generate_summary(symptoms, "symptom_analysis")
     
     if format == "pdf":
         # Generate PDF report
@@ -510,7 +514,7 @@ async def startup_event():
     logger.info("=" * 50)
     logger.info("Family Health Guardian API Starting")
     logger.info(f"Environment: {'Development' if settings.debug_mode else 'Production'}")
-    logger.info(f"Ollama Model: {settings.ollama_model}")
+    logger.info(f"OpenAI Model: {settings.openai_model}")
     logger.info(f"Neo4j URI: {settings.neo4j_uri}")
     logger.info("=" * 50)
 

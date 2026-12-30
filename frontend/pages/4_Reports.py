@@ -13,6 +13,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
 from frontend.utils.api_client import get_api_client
+from frontend.utils.config import API_BASE_URL
 from frontend.utils.session_manager import SessionManager
 from frontend.utils.styles import apply_custom_css
 
@@ -202,7 +203,7 @@ if 'report_data' in st.session_state and st.session_state.report_data:
                 import requests
                 
                 response = requests.post(
-                    "http://localhost:8000/api/report/generate",
+                    f"{API_BASE_URL}/api/report/generate",
                     params={
                         "patient_id": patient_id,
                         "start_date": start_date.isoformat(),

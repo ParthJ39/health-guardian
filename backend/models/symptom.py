@@ -45,6 +45,8 @@ class SymptomCreate(BaseModel):
     description: Optional[str] = None
     context: Optional[str] = None
     related_medication: Optional[str] = None
+    logged_by: Optional[str] = None
+    timestamp: Optional[str] = None
     
     class Config:
         json_schema_extra = {

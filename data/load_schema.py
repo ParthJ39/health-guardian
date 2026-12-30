@@ -79,7 +79,7 @@ def load_schema():
                     preview = statement[:80].replace('\n', ' ')
                     print(f"  {preview}...")
                     
-                    session.run(statement)
+                    session.run(statement).consume()
                     print(f"  ✅ Success")
                     success_count += 1
                     
@@ -91,7 +91,7 @@ def load_schema():
             print(f"\n✅ Executed {success_count}/{len(statements)} statements successfully")
         
         print("\n" + "=" * 60)
-        print("✅ Schema loaded successfully!")
+        print("Schema load finished")
         print("=" * 60)
         
         # Show summary
@@ -108,7 +108,7 @@ def load_schema():
             print(f"  Nodes: {node_count}")
             print(f"  Relationships: {rel_count}")
         
-        return True
+        return success_count == len(statements)
         
     except Exception as e:
         print(f"\n❌ Error loading schema: {e}")

@@ -8,11 +8,13 @@ import json
 from typing import Dict, Any, Optional, List
 import streamlit as st
 
+from frontend.utils.config import API_BASE_URL
+
 
 class APIClient:
     """Client for interacting with Family Health Guardian API."""
     
-    def __init__(self, base_url: str = "http://localhost:8000"):
+    def __init__(self, base_url: str = API_BASE_URL):
         """Initialize API client.
         
         Args:

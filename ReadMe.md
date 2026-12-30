@@ -35,7 +35,7 @@ Every capability below is implemented and wired end-to-end (frontend → API →
 |---|---|
 | **Conversational health logging** | Natural-language chat over a **streaming WebSocket**; the agent extracts entities, logs them to the graph, and replies token-by-token. |
 | **Voice notes** | Audio recorded in the browser → `/api/transcribe` → **Google Web Speech API** (via `SpeechRecognition`) → text, editable before sending. |
-| **Entity extraction** | The local LLM parses free text into structured `symptoms`, `medications`, and `events` (JSON). |
+| **Entity extraction** | The LLM parses free text into structured `symptoms`, `medications`, and `events` (JSON). |
 | **Side-effect correlation** | Reported symptoms are cross-checked against each current medication's known side effects in the graph. |
 | **Red-flag alerting** | A deterministic rule engine classifies symptoms into `low / medium / high / critical` and emits escalation guidance (e.g. "seek immediate medical attention"). |
 | **Health Score (0–100)** | Computed in the dashboard from condition severity, polypharmacy load, recent symptom severity, and missed-medication events. |
@@ -67,14 +67,14 @@ Every capability below is implemented and wired end-to-end (frontend → API →
 - **Cypher** — schema, seeding, and all queries
 
 ### AI & Speech
-- **Ollama** running **`qwen3:8b`** locally — entity extraction + conversational responses *(configurable via `OLLAMA_MODEL`)*
+- **OpenAI** (Responses API) — entity extraction, chat replies, prescription reading and report summaries *(model set by `OPENAI_MODEL`)*
 - **SpeechRecognition** → **Google Web Speech API** — audio transcription
 - **GraphRAG pattern** — responses are grounded in structured context retrieved from Neo4j before generation
 
 ### Reporting
 - **ReportLab** — in-memory PDF generation
 
-> **Note:** Earlier iterations targeted Google Gemini + the Google ADK. The current codebase runs a **local Ollama LLM** instead. See [Known Gaps / Vestigial Code](#known-gaps--vestigial-code) for the Gemini remnants.
+> **Note:** Chat text and health context are sent to OpenAI. Earlier versions used Gemini, then a local Ollama model.
 
 ---
 
@@ -97,7 +97,7 @@ Every capability below is implemented and wired end-to-end (frontend → API →
 ┌────────▼──────────────────┐    ┌────────────▼──────────────────────────┐
 │      Guardian Agent        │    │           Services                     │
 │  (orchestrator)            │    │                                        │
-│   1. EntityExtractor  ─────┼───▶│  LLMService  ──HTTP──▶  Ollama (qwen3) │
+│   1. EntityExtractor  ─────┼───▶│  LLMService  ──HTTPS─▶  OpenAI API     │
 │   2. GraphTool             │    │  AudioTranscriber ──▶  Google Speech   │
 │   3. AlertChecker          │    │  Neo4jService  ──Bolt──▶  Neo4j Graph  │
 │   4. log to graph          │    │  PDFGenerator (ReportLab)              │
@@ -172,7 +172,7 @@ GuardianAgent.process_message_stream():
    3. AlertChecker     → classify each symptom (low→critical)
    4. Neo4jService     → log symptoms + medication events to the graph
    5. yield { type: "metadata", entities, logged, context }   ◀── sent first
-   6. LLMService.generate_response_stream()  → Ollama, stream=True
+   6. LLMService.generate_response_stream()  → OpenAI, streaming
         → yield { type: "content", chunk } repeatedly
    │
    ▼
@@ -277,7 +277,7 @@ All pages use **REST** via [api_client.py](frontend/utils/api_client.py) **excep
 ```
 backend/
   main.py                     # FastAPI app: endpoints, WebSocket, startup/shutdown
-  config.py                   # Pydantic settings (Neo4j, Ollama, API)
+  config.py                   # Pydantic settings (Neo4j, OpenAI, API)
   websocket_handler.py        # ConnectionManager: WS sessions + streaming
   agents/
     guardian_agent.py         # 5-step orchestrator (blocking + streaming)
@@ -290,7 +290,7 @@ backend/
     chat.py                   # POST /api/chat (REST)
     crud.py                   # Medication & condition CRUD, adherence
   services/
-    llm_service.py            # Ollama client (extract / generate / stream)
+    llm_service.py            # OpenAI client (extract / generate / stream)
     neo4j_service.py          # All graph reads/writes + type serialization
     neo4j_crud_methods.py     # (legacy duplicate of CRUD methods)
   models/                     # Pydantic: patient, medication, symptom, event
@@ -322,10 +322,7 @@ requirements.txt
 ### Prerequisites
 - **Python 3.10+**
 - **Neo4j** (Desktop or AuraDB) running and reachable
-- **Ollama** installed with the chat model pulled:
-  ```bash
-  ollama pull qwen3:8b
-  ```
+- An **OpenAI API key**
 - Internet access (audio transcription uses Google's Web Speech API)
 
 ### Install
@@ -333,16 +330,12 @@ requirements.txt
 git clone <repo-url>
 cd gdg-mumbai-health-guardian
 
-python -m venv venv
-# Windows
-.\venv\Scripts\activate
-# macOS / Linux
-source venv/bin/activate
+conda activate base
 
 pip install -r requirements.txt
 ```
 
-> The `requirements.txt` does not yet pin `SpeechRecognition`. Install it explicitly if needed: `pip install SpeechRecognition`.
+> The new React app lives in `web/`; run it with `npm --prefix web install` and `npm --prefix web run dev`.
 
 ### Seed the graph
 ```bash
@@ -376,9 +369,9 @@ NEO4J_URI=bolt://localhost:7687
 NEO4J_USER=neo4j
 NEO4J_PASSWORD=your_password
 
-# Ollama (local LLM)
-OLLAMA_URL=http://localhost:11434/api/chat
-OLLAMA_MODEL=qwen3:8b
+# OpenAI
+OPENAI_API_KEY=your_key
+OPENAI_MODEL=gpt-6-luna
 
 # API
 API_HOST=0.0.0.0
@@ -386,7 +379,6 @@ API_PORT=8000
 DEBUG_MODE=True
 
 # Agent
-AGENT_TEMPERATURE=0.7
 MAX_GRAPH_QUERIES=5
 SESSION_TIMEOUT=3600
 MAX_UPLOAD_SIZE=10485760
@@ -423,12 +415,9 @@ Always consult a qualified clinician for medical decisions.
 
 For transparency (and contributors):
 
-- **Gemini remnants in `llm_service.py`.** `process_audio`, `process_image` (prescription OCR), and `generate_summary` still reference the old Gemini SDK (`self.model`, `genai`) and are **not functional** under Ollama. As a result:
-  - `POST /api/upload/prescription` and the AI summary inside `/api/report/generate` will error or return empty until ported to a vision-capable / local model.
-  - Audio is transcribed by `AudioTranscriber` (Google Web Speech), **not** by the LLM — that path works.
 - **`neo4j_crud_methods.py`** is a partial duplicate of methods that already live in `neo4j_service.py`; the service file is the source of truth.
 - **`PUT /api/patient/{id}`** is stubbed (returns success without persisting).
-- **`requirements.txt`** lists `google-generativeai` (legacy) and omits `SpeechRecognition`; no version pinning.
+- **`requirements.txt`** has no version pinning.
 - **Google ADK** is referenced in older docs but **not used** — the agent is a custom orchestrator.
 
 ---

@@ -4,6 +4,7 @@ Coordinates tool usage and manages the agent workflow.
 """
 
 from typing import Dict, Any, Optional
+import json
 import logging
 from backend.agents.tools.graph_tool import get_graph_tool
 from backend.agents.tools.entity_extractor import get_entity_extractor
@@ -13,6 +14,23 @@ from backend.services.llm_service import get_llm_service
 from backend.services.neo4j_service import get_neo4j_service
 
 logger = logging.getLogger(__name__)
+
+ALERT_RANK = {'low': 0, 'medium': 1, 'high': 2, 'critical': 3}
+
+
+def highest_alert_level(alerts: list) -> str:
+    """Most severe alert level, by clinical rank (not alphabetical)."""
+    levels = [a.get('alert_level', 'low') for a in alerts] + ['low']
+    return max(levels, key=lambda level: ALERT_RANK.get(level, 0))
+
+
+def medication_event_type(action: Optional[str]) -> str:
+    """Map an extracted medication action to the event type adherence reads."""
+    if action in ('took', 'taking'):
+        return 'medication_taken'
+    if action in ('missed', 'forgot'):
+        return 'medication_missed'
+    return 'medication_mentioned'
 
 
 class GuardianAgent:
@@ -26,7 +44,7 @@ class GuardianAgent:
         self.graph_tool = get_graph_tool()
         self.entity_extractor = get_entity_extractor()
         self.alert_checker = get_alert_checker()
-        self.gemini = get_llm_service()
+        self.llm = get_llm_service()
         self.neo4j = get_neo4j_service()
         
         logger.info("Guardian Agent initialized with all tools")
@@ -35,7 +53,8 @@ class GuardianAgent:
         self,
         user_message: str,
         patient_id: str = "PAT001",
-        chat_history: list = []
+        chat_history: list = [],
+        logged_by: str = ""
     ) -> Dict[str, Any]:
         """Process a user message through the complete agent workflow.
         
@@ -116,7 +135,8 @@ class GuardianAgent:
                         'name': symptom.get('name'),
                         'severity': symptom.get('severity', 'moderate'),
                         'description': user_message,
-                        'context': symptom.get('context', '')
+                        'context': symptom.get('context', ''),
+                        'logged_by': logged_by
                     }
                     self.neo4j.log_symptom(patient_id, symptom_data)
                     logged_items.append(f"symptom: {symptom.get('name')}")
@@ -127,10 +147,11 @@ class GuardianAgent:
             for medication in entities.get('medications', []):
                 try:
                     event_data = {
-                        'event_type': f"medication_{medication.get('action', 'mentioned')}",
+                        'type': medication_event_type(medication.get('action')),
+                        'logged_by': logged_by,
                         'description': f"{medication.get('action', 'Mentioned')} {medication.get('name')}",
                         'alert_level': 'medium' if medication.get('action') in ['missed', 'forgot'] else 'low',
-                        'metadata': medication
+                        'metadata': json.dumps(medication)
                     }
                     self.neo4j.log_event(patient_id, event_data)
                     logged_items.append(f"medication event: {medication.get('name')}")
@@ -139,7 +160,7 @@ class GuardianAgent:
             
             # Step 5: Generate AI response
             logger.info("Step 5: Generating AI response...")
-            response_text = await self.gemini.generate_response(
+            response_text = await self.llm.generate_response(
                 user_message=user_message,
                 context=context,
                 system_instruction=GUARDIAN_SYSTEM_INSTRUCTION,
@@ -156,7 +177,7 @@ class GuardianAgent:
                     'medication_count': len(context['current_medications']),
                     'potential_side_effects': side_effects_found,
                     'alerts': alerts,
-                    'highest_alert': max([a.get('alert_level', 'low') for a in alerts] + ['low'])
+                    'highest_alert': highest_alert_level(alerts)
                 }
             }
             
@@ -178,7 +199,8 @@ class GuardianAgent:
         self,
         user_message: str,
         patient_id: str = "PAT001",
-        chat_history: list = []
+        chat_history: list = [],
+        logged_by: str = ""
     ):
         """Process a user message and stream the response back chunk by chunk.
         
@@ -234,7 +256,8 @@ class GuardianAgent:
                 try:
                     symptom_data = {
                         'name': symptom.get('name'), 'severity': symptom.get('severity', 'moderate'),
-                        'description': user_message, 'context': symptom.get('context', '')
+                        'description': user_message, 'context': symptom.get('context', ''),
+                        'logged_by': logged_by
                     }
                     self.neo4j.log_symptom(patient_id, symptom_data)
                     logged_items.append(f"symptom: {symptom.get('name')}")
@@ -243,10 +266,11 @@ class GuardianAgent:
             for medication in entities.get('medications', []):
                 try:
                     event_data = {
-                        'event_type': f"medication_{medication.get('action', 'mentioned')}",
+                        'type': medication_event_type(medication.get('action')),
+                        'logged_by': logged_by,
                         'description': f"{medication.get('action', 'Mentioned')} {medication.get('name')}",
                         'alert_level': 'medium' if medication.get('action') in ['missed', 'forgot'] else 'low',
-                        'metadata': medication
+                        'metadata': json.dumps(medication)
                     }
                     self.neo4j.log_event(patient_id, event_data)
                     logged_items.append(f"medication event: {medication.get('name')}")
@@ -262,14 +286,14 @@ class GuardianAgent:
                     'medication_count': len(context['current_medications']),
                     'potential_side_effects': side_effects_found,
                     'alerts': alerts,
-                    'highest_alert': max([a.get('alert_level', 'low') for a in alerts] + ['low'])
+                    'highest_alert': highest_alert_level(alerts)
                 }
             }
             yield {"type": "metadata", "data": metadata}
             
             # Step 5: Stream AI response
             logger.info("Step 5: Streaming AI response...")
-            async for chunk in self.gemini.generate_response_stream(
+            async for chunk in self.llm.generate_response_stream(
                 user_message=user_message,
                 context=context,
                 system_instruction=GUARDIAN_SYSTEM_INSTRUCTION,

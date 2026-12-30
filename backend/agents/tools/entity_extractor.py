@@ -1,6 +1,6 @@
 """
 Entity extraction tool for Guardian Agent.
-Wraps the Gemini entity extraction service for use as an agent tool.
+Wraps the LLM entity extraction service for use as an agent tool.
 """
 
 from typing import Dict, Any, Optional
@@ -14,8 +14,8 @@ class EntityExtractor:
     """Tool for extracting structured entities from natural language."""
     
     def __init__(self):
-        """Initialize entity extractor with Gemini service."""
-        self.gemini = get_llm_service()
+        """Initialize entity extractor with the LLM service."""
+        self.llm = get_llm_service()
         self.name = "extract_entities"
         self.description = "Extract structured medical entities (symptoms, medications, events) from natural language text"
     
@@ -29,7 +29,7 @@ class EntityExtractor:
             Dictionary with extracted entities
         """
         try:
-            entities = await self.gemini.extract_entities(text)
+            entities = await self.llm.extract_entities(text)
             
             # Add success flag
             entities['success'] = True

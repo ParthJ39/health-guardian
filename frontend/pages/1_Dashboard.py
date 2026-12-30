@@ -15,6 +15,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
 from frontend.utils.api_client import get_api_client
+from frontend.utils.config import API_BASE_URL
 from frontend.utils.session_manager import SessionManager
 from frontend.components.patient_selector import render_patient_selector
 from frontend.utils.styles import apply_custom_css
@@ -179,7 +180,7 @@ with left_col:
     taken_today = []
     try:
         response = requests.get(
-            f"http://localhost:8000/api/patient/{patient_id}/medications/adherence/today",
+            f"{API_BASE_URL}/api/patient/{patient_id}/medications/adherence/today",
             timeout=5
         )
         if response.status_code == 200:
@@ -218,7 +219,7 @@ with left_col:
                         if st.button("Mark Taken", key=f"taken_{med_name}", width="stretch"):
                             try:
                                 response = requests.post(
-                                    f"http://localhost:8000/api/patient/{patient_id}/medications/{med_name}/taken",
+                                    f"{API_BASE_URL}/api/patient/{patient_id}/medications/{med_name}/taken",
                                     timeout=5
                                 )
                                 if response.status_code == 200:

@@ -5,6 +5,7 @@ Handles all graph database operations using Cypher queries.
 
 from neo4j import GraphDatabase, Driver
 from typing import Dict, Any, List, Optional
+import json
 import logging
 from datetime import datetime, timedelta, timezone
 from backend.config import get_settings
@@ -133,14 +134,15 @@ class Neo4jService:
             age: $age,
             gender: $gender,
             created_at: datetime(),
-            emergency_contact: ""
+            emergency_contact: coalesce($emergency_contact, ""),
+            care_circle: $care_circle
         })
         RETURN p
         """
         
         with self.driver.session() as session:
             result = session.run(query, **patient_data)
-            return dict(result.single()['p'])
+            return serialize_neo4j_types(dict(result.single()['p']))
     
     # ==================== MEDICATION OPERATIONS ====================
     
@@ -276,6 +278,7 @@ class Neo4jService:
         symptom_data.setdefault('description', '')
         symptom_data.setdefault('context', '')
         symptom_data.setdefault('severity', 'moderate')
+        symptom_data.setdefault('logged_by', '')
         
         query = """
         MATCH (p:Patient {id: $patient_id})
@@ -285,7 +288,8 @@ class Neo4jService:
             timestamp: datetime($timestamp),
             duration: $duration,
             description: $description,
-            context: $context
+            context: $context,
+            logged_by: $logged_by
         })
         CREATE (p)-[r:EXPERIENCED {
             date: datetime($timestamp),
@@ -307,7 +311,7 @@ class Neo4jService:
             result = session.run(
                 query,
                 patient_id=patient_id,
-                timestamp=symptom_data.get('timestamp', datetime.now().isoformat()),
+                timestamp=symptom_data.pop('timestamp', None) or datetime.now().isoformat(),
                 **symptom_data
             )
             symptom_result = dict(result.single()['s'])
@@ -377,7 +381,8 @@ class Neo4jService:
             description: $description,
             timestamp: datetime($timestamp),
             alert_level: $alert_level,
-            metadata: $metadata
+            metadata: $metadata,
+            logged_by: $logged_by
         })
         CREATE (p)-[:HAS_EVENT]->(e)
         RETURN e
@@ -387,11 +392,12 @@ class Neo4jService:
             result = session.run(
                 query,
                 patient_id=patient_id,
-                event_type=event_data.get('type'),
+                event_type=event_data.get('type') or event_data.get('event_type'),
+                logged_by=event_data.get('logged_by') or '',
                 description=event_data.get('description'),
-                timestamp=event_data.get('timestamp', datetime.now().isoformat()),
+                timestamp=event_data.get('timestamp') or datetime.now().isoformat(),
                 alert_level=event_data.get('alert_level', 'low'),
-                metadata=str(event_data.get('metadata', '{}'))
+                metadata=event_data['metadata'] if isinstance(event_data.get('metadata'), str) else json.dumps(event_data.get('metadata') or {})
             )
             event_result = dict(result.single()['e'])
             
@@ -487,31 +493,34 @@ class Neo4jService:
     # ==================== CRUD OPERATIONS ====================
     
     def add_medication(self, patient_id: str, med_data: Dict[str, Any]) -> Dict[str, Any]:
-        """Add a new medication for a patient."""
+        """Add a medication to a patient's regimen.
+
+        The Medication node is shared reference data (merged by name); the
+        patient's own dose, schedule and doctor live on the TAKES relationship.
+        """
         query = """
         MATCH (p:Patient {id: $patient_id})
-        CREATE (m:Medication {
-            name: $name,
-            dosage: $dosage,
-            frequency: $frequency,
-            purpose: $purpose,
-            active: $active
-        })
-        CREATE (p)-[r:TAKES {
-            start_date: datetime($start_date),
-            active: $active
-        }]->(m)
+        MERGE (m:Medication {name: $name})
+        ON CREATE SET m.generic_name = $generic_name, m.route = $route,
+                      m.purpose = $purpose, m.dosage = $dosage, m.frequency = $frequency
+        MERGE (p)-[r:TAKES]->(m)
+        SET r.start_date = datetime($start_date), r.active = true,
+            r.dosage = $dosage, r.frequency = $frequency, r.purpose = $purpose,
+            r.time_schedule = $time_schedule, r.prescribing_doctor = $prescribing_doctor
         RETURN m, r
         """
-        
+        params = {
+            "generic_name": med_data.get("generic_name") or med_data["name"],
+            "route": med_data.get("route") or "oral",
+            "time_schedule": med_data.get("time_schedule") or [],
+            "prescribing_doctor": med_data.get("prescribing_doctor") or "",
+            **{k: med_data.get(k) for k in ("name", "dosage", "frequency", "purpose", "start_date")},
+        }
         with self.driver.session() as session:
-            result = session.run(query, patient_id=patient_id, **med_data)
-            record = result.single()
-            
+            record = session.run(query, patient_id=patient_id, **params).single()
             if record:
                 med = dict(record['m'])
-                rel = dict(record['r'])
-                med.update(rel)
+                med.update(dict(record['r']))
                 return serialize_neo4j_types(med)
             return None
     

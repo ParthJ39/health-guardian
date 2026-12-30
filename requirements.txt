@@ -4,24 +4,26 @@ uvicorn
 streamlit
 python-dotenv
 
-# Google AI
-google-generativeai
-# google-adk - Check for latest version when ready
+# LLM
+openai
 
 # Database
 neo4j
 
 # Data Processing
 pydantic
+pydantic-settings
 pandas
 numpy
 
 # Media Processing
 pillow
 pydub
+SpeechRecognition
 
 # Visualization
 plotly
+networkx
 matplotlib
 
 # Report Generation

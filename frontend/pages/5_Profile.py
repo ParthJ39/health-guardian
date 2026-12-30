@@ -12,6 +12,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
 from frontend.utils.api_client import get_api_client
+from frontend.utils.config import API_BASE_URL
 from frontend.utils.session_manager import SessionManager
 from frontend.utils.styles import apply_custom_css
 
@@ -84,7 +85,7 @@ with tab2:
                     if st.button("🗑️", key=f"del_cond_{i}", help="Delete condition"):
                         try:
                             response = requests.delete(
-                                f"http://localhost:8000/api/patient/{patient_id}/conditions/{condition.get('name')}",
+                                f"{API_BASE_URL}/api/patient/{patient_id}/conditions/{condition.get('name')}",
                                 timeout=5
                             )
                             if response.status_code == 200:
@@ -122,7 +123,7 @@ with tab2:
                         dt_iso = datetime.combine(cond_date, datetime.min.time()).isoformat()
                         
                         response = requests.post(
-                            f"http://localhost:8000/api/patient/{patient_id}/conditions",
+                            f"{API_BASE_URL}/api/patient/{patient_id}/conditions",
                             json={
                                 "name": cond_name,
                                 "severity": cond_severity,
@@ -172,7 +173,7 @@ with tab3:
                     if st.button("Delete", key=f"del_med_{i}", type="primary"):
                         try:
                             response = requests.delete(
-                                f"http://localhost:8000/api/patient/{patient_id}/medications/{med.get('name')}",
+                                f"{API_BASE_URL}/api/patient/{patient_id}/medications/{med.get('name')}",
                                 timeout=5
                             )
                             if response.status_code == 200:
@@ -250,7 +251,7 @@ with tab3:
                         }
                         
                         response = requests.post(
-                            f"http://localhost:8000/api/patient/{patient_id}/medications",
+                            f"{API_BASE_URL}/api/patient/{patient_id}/medications",
                             json=payload,
                             timeout=5
                         )

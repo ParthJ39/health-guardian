@@ -18,6 +18,10 @@ class MedicationCreate(BaseModel):
     frequency: str
     purpose: str
     start_date: Optional[str] = None
+    generic_name: Optional[str] = None
+    route: Optional[str] = "oral"
+    time_schedule: List[str] = []
+    prescribing_doctor: Optional[str] = None
 
 class MedicationUpdate(BaseModel):
     """Model for updating a medication."""
@@ -58,7 +62,10 @@ async def add_medication(patient_id: str, medication: MedicationCreate):
         "frequency": medication.frequency,
         "purpose": medication.purpose,
         "start_date": medication.start_date or datetime.now().isoformat(),
-        "active": True
+        "generic_name": medication.generic_name,
+        "route": medication.route,
+        "time_schedule": medication.time_schedule,
+        "prescribing_doctor": medication.prescribing_doctor,
     }
     
     # Add to graph
@@ -143,7 +150,7 @@ async def delete_condition(patient_id: str, condition_name: str):
 # ==================== MEDICATION ADHERENCE ====================
 
 @router.post("/patient/{patient_id}/medications/{medication_name}/taken")
-async def log_medication_taken(patient_id: str, medication_name: str):
+async def log_medication_taken(patient_id: str, medication_name: str, scheduled: Optional[str] = None, logged_by: Optional[str] = None):
     """Log that a medication was taken.
     
     Creates a MedicationTaken event in Neo4j for adherence tracking.
@@ -156,9 +163,10 @@ async def log_medication_taken(patient_id: str, medication_name: str):
         "type": "medication_taken",
         "description": f"Took {medication_name}",
         "alert_level": "low",
+        "logged_by": logged_by or "",
         "metadata": json.dumps({
             "medication": medication_name,
-            "on_time": True
+            "scheduled": scheduled
         })
     }
     

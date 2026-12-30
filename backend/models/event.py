@@ -123,6 +123,8 @@ class EventCreate(BaseModel):
     description: str
     metadata: Dict[str, Any] = Field(default_factory=dict)
     alert_level: str = Field(default="low")
+    logged_by: Optional[str] = None
+    timestamp: Optional[str] = None
     
     class Config:
         json_schema_extra = {

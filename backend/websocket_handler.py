@@ -7,7 +7,6 @@ from fastapi import WebSocket, WebSocketDisconnect
 from typing import Dict
 import logging
 import json
-from backend.services.llm_service import get_llm_service
 from backend.services.neo4j_service import get_neo4j_service
 
 # Configure logging
@@ -21,7 +20,6 @@ class ConnectionManager:
     def __init__(self):
         """Initialize connection manager."""
         self.active_connections: Dict[str, WebSocket] = {}
-        self.gemini_service = get_llm_service()
         self.neo4j_service = get_neo4j_service()
         logger.info("ConnectionManager initialized")
     
@@ -122,13 +120,14 @@ class ConnectionManager:
             user_message = data.get("message", "")
             patient_id = data.get("patient_id", "PAT001")
             chat_history = data.get("chat_history", [])
+            logged_by = data.get("logged_by", "")
             
             logger.info(f"Stream processing message from {session_id}: {user_message[:50]}...")
             
             from backend.agents.guardian_agent import get_guardian_agent
             agent = get_guardian_agent()
             
-            async for chunk_info in agent.process_message_stream(user_message, patient_id, chat_history):
+            async for chunk_info in agent.process_message_stream(user_message, patient_id, chat_history, logged_by):
                 if chunk_info["type"] == "metadata":
                     yield {
                         "type": "metadata",

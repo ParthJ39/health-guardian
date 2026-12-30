@@ -15,6 +15,7 @@ from dotenv import load_dotenv
 sys.path.append(str(Path(__file__).parent.parent))
 
 from backend.config import get_settings
+from data.recent_activity import load_recent_activity
 
 # Load environment
 load_dotenv()
@@ -24,7 +25,11 @@ def load_patient(session, patient_data):
     """Load a single patient's data into the database."""
     print(f"\nEvaluating patient: {patient_data['name']} (ID: {patient_data['id']})")
     
-    # Optional wipe of old data to ensure clean slate
+    # Clean slate: remove this patient's own logs, then the patient
+    session.run("""
+        MATCH (:Patient {id: $id})-[:EXPERIENCED|HAS_EVENT]->(n)
+        DETACH DELETE n
+    """, id=patient_data['id']).consume()
     session.run("""
         MATCH (p:Patient {id: $id})
         OPTIONAL MATCH (p)-[r]-()
@@ -39,7 +44,8 @@ def load_patient(session, patient_data):
         p.age = $age,
         p.gender = $gender,
         p.created_at = datetime($created_at),
-        p.emergency_contact = $emergency_contact
+        p.emergency_contact = $emergency_contact,
+        p.care_circle = $care_circle
     RETURN p
     """
     result = session.run(query,
@@ -48,7 +54,8 @@ def load_patient(session, patient_data):
         age=patient_data['age'],
         gender=patient_data['gender'],
         created_at=patient_data['created_at'],
-        emergency_contact=patient_data.get('emergency_contact')
+        emergency_contact=patient_data.get('emergency_contact'),
+        care_circle=patient_data.get('care_circle', [])
     )
     print(f"  ✅ Patient created: {patient_data['name']}")
     
@@ -176,6 +183,9 @@ def load_patient(session, patient_data):
         record = result.single()
         if record:
             print(f"  ✅ Created event: {record['event_type']}")
+
+    load_recent_activity(session, patient_data)
+
 
 def seed_all_patients():
     """Load all demo patient JSON files."""

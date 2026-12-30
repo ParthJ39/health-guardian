@@ -27,16 +27,17 @@ class Settings(BaseSettings):
     max_upload_size: int = int(os.getenv("MAX_UPLOAD_SIZE", "10485760"))
     
     # Agent Settings
-    agent_temperature: float = float(os.getenv("AGENT_TEMPERATURE", "0.7"))
     max_graph_queries: int = int(os.getenv("MAX_GRAPH_QUERIES", "5"))
 
-    ollama_url: str = os.getenv("OLLAMA_URL", "http://localhost:11434/api/chat")
-    ollama_model: str = os.getenv("OLLAMA_MODEL", "qwen3:8b")
+    # OpenAI
+    openai_api_key: str = os.getenv("OPENAI_API_KEY", "")
+    openai_model: str = os.getenv("OPENAI_MODEL", "")
     
     class Config:
         env_file = ".env"
         env_file_encoding = "utf-8"
         case_sensitive = False
+        extra = "ignore"  # .env also holds frontend settings
 
 
 # Global settings instance
