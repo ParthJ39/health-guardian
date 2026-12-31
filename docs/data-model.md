@@ -29,8 +29,12 @@ person takes a medicine sits on their own `TAKES` link, so two people on the sam
 
 ## How someone takes a medicine (`TAKES`)
 
-`dosage`, `time_schedule`, `repeat`, `weekdays`, `end_date`, `food`, `brand`, `ingredient`, `prescribing_doctor`, plus `confirm` and
-`pending` ([what they mean](features/2-medicine-setup.md#the-logic)) and `effective_from`, the moment the current schedule began.
+`dosage`, `time_schedule`, `repeat`, `weekdays`, `end_date`, `food`, `brand`, `ingredient`, `prescribing_doctor`, plus:
+
+- `confirm`: whether the person has checked it. `pending` (waiting for a yes), `yes`, `disputed` (they said it is wrong), and
+  `change_pending` or `change_disputed` for a new schedule.
+- `pending`: the new schedule while it waits. The confirmed one keeps running until the yes.
+- `effective_from`: the moment the current schedule began.
 
 ## Dose
 

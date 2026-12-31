@@ -62,9 +62,8 @@ flowchart TD
   H --> I[Reply]
 ```
 
-Details: [features/1-trustworthy-record.md](features/1-trustworthy-record.md).
-
-Questions for the doctor take a different path, with no AI: [features/6-medicine-trail.md](features/6-medicine-trail.md).
+Questions for the doctor take a different path, with no AI: plain rules in `backend/core/trail.py` compare the saved
+prescriptions with what is really taken.
 
 ## The bot's threads
 
@@ -77,8 +76,6 @@ Questions for the doctor take a different path, with no AI: [features/6-medicine
 
 None of them is the server's own loop, so a slow AI reply never delays a reminder. The backend asks Telegram for messages;
 nothing connects inwards, so it can stay on `127.0.0.1`.
-
-Details: [reminders](features/3-telegram-reminders.md), [family](features/4-family-updates.md), [typed messages](features/5-typed-messages.md).
 
 ## Time
 

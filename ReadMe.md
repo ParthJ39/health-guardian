@@ -19,7 +19,6 @@ Built for GDG Hack Mumbai 2026. Open source, and run on your own computer.
 | Install and run it | The rest of this page |
 | Use it, screen by screen | [docs/using-it.md](docs/using-it.md) |
 | Understand the whole system | [docs/how-it-works.md](docs/how-it-works.md) |
-| See the logic of one feature, its rules and its tests | [docs/features/](docs/features/) |
 | Call the API | [docs/api.md](docs/api.md) |
 | Know what is stored | [docs/data-model.md](docs/data-model.md) |
 | Run or read the tests | [docs/testing.md](docs/testing.md) |

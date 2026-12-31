@@ -19,5 +19,3 @@ No test calls OpenAI or Telegram, and none starts a server.
 | Web rules | Run with the browser set to New York, so a time zone mistake shows | `web/tests/care.test.mjs` |
 
 To run without a database: `python -m pytest -m "not neo4j"`.
-
-Each page in [features/](features/) ends with what its tests promise.
