@@ -1,0 +1,9 @@
+/* Dose answers, medicine setup, connections and prescriptions. Uses the tokens in index.css. */
+.answer-list {
+  display: grid;
+  gap: 10px;
+}
+.answer-list .btn {
+  justify-content: center;
+  min-height: 48px;
+}

@@ -57,13 +57,20 @@ export function EntryChips({
         />,
       )
     }
-  } else if (entry.kind === 'missed') {
+  } else if (entry.kind === 'skipped') {
     chips.push(
-      <WhyChip key="k" why={{ kind: 'missed', label: t('kind.missed'), body: t('why.missed.long') }} />,
+      <WhyChip key="k" why={{ kind: 'missed', label: t('kind.skipped'), body: t('why.missed.long') }} />,
     )
   } else if (entry.kind === 'safety_incident') {
     chips.push(
       <WhyChip key="k" why={{ kind: 'incident', label: t('kind.safety_incident'), body: t('why.incident.long') }} />,
+    )
+  } else if (entry.kind === 'no_reply' || entry.kind === 'not_asked' || entry.kind === 'unread') {
+    chips.push(
+      <WhyChip
+        key="k"
+        why={{ kind: 'late', label: t(`kind.${entry.kind}` as MessageKey), body: t(`why.${entry.kind}` as MessageKey) }}
+      />,
     )
   } else if (entry.kind !== 'dose') {
     chips.push(
@@ -75,6 +82,11 @@ export function EntryChips({
   return chips.length ? <div className="bubble-chips">{chips}</div> : null
 }
 
+/** "No reply" and "not asked" are not something a person did. */
+// eslint-disable-next-line react/only-export-components
+export const whoLabel = (e: FeedEntry) =>
+  e.kind === 'no_reply' || e.kind === 'not_asked' ? t('feed.reminder') : e.who || t('feed.unknown')
+
 export function FeedRow({
   entry,
   effects,
@@ -84,14 +96,14 @@ export function FeedRow({
   effects: Record<string, string[]>
   repeats: Record<string, number>
 }) {
-  const quiet = entry.kind === 'dose'
+  const quiet = entry.kind === 'dose' || entry.kind === 'no_reply'
   const urgent = entry.kind === 'safety_incident' || entry.alert === 'critical'
   return (
     <article className={`entry${quiet ? ' entry--quiet' : ''}${urgent ? ' entry--urgent' : ''}`}>
       <Avatar name={entry.who} />
       <div className="bubble">
         <div className="bubble-head">
-          <b>{entry.who || t('feed.unknown')}</b>
+          <b>{whoLabel(entry)}</b>
           <time dateTime={entry.at.toISOString()}>{whenLabel(entry.at)}</time>
         </div>
         <p>{entry.text}</p>

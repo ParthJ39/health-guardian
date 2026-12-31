@@ -90,6 +90,10 @@ def load_schema():
             
             print(f"\n✅ Executed {success_count}/{len(statements)} statements successfully")
         
+        # Dose records, messages and time zones
+        from backend.services.care_store import get_care_store
+        get_care_store().prepare()
+
         print("\n" + "=" * 60)
         print("Schema load finished")
         print("=" * 60)

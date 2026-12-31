@@ -15,6 +15,7 @@ from dotenv import load_dotenv
 sys.path.append(str(Path(__file__).parent.parent))
 
 from backend.config import get_settings
+from backend.core.clock import to_utc_text, zone
 from data.recent_activity import load_recent_activity
 
 # Load environment
@@ -25,9 +26,14 @@ def load_patient(session, patient_data):
     """Load a single patient's data into the database."""
     print(f"\nEvaluating patient: {patient_data['name']} (ID: {patient_data['id']})")
     
+    tz = patient_data.get('timezone') or settings.default_timezone
+    # Doses are tracked from the start of today; the 30 days before that are generated below.
+    midnight = datetime.now(zone(tz)).replace(hour=0, minute=0, second=0, microsecond=0)
+    effective_from = to_utc_text(midnight)
+
     # Clean slate: remove this patient's own logs, then the patient
     session.run("""
-        MATCH (:Patient {id: $id})-[:EXPERIENCED|HAS_EVENT]->(n)
+        MATCH (:Patient {id: $id})-[:EXPERIENCED|HAS_EVENT|HAS_DOSE|HAS_MESSAGE|REACHED_BY|HAS_PROMPT|HAS_NOTICE|HAS_PRESCRIPTION|HAS_QUESTION]->(n)
         DETACH DELETE n
     """, id=patient_data['id']).consume()
     session.run("""
@@ -45,7 +51,8 @@ def load_patient(session, patient_data):
         p.gender = $gender,
         p.created_at = datetime($created_at),
         p.emergency_contact = $emergency_contact,
-        p.care_circle = $care_circle
+        p.care_circle = $care_circle,
+        p.timezone = $timezone
     RETURN p
     """
     result = session.run(query,
@@ -55,7 +62,8 @@ def load_patient(session, patient_data):
         gender=patient_data['gender'],
         created_at=patient_data['created_at'],
         emergency_contact=patient_data.get('emergency_contact'),
-        care_circle=patient_data.get('care_circle', [])
+        care_circle=patient_data.get('care_circle', []),
+        timezone=tz
     )
     print(f"  ✅ Patient created: {patient_data['name']}")
     
@@ -98,7 +106,9 @@ def load_patient(session, patient_data):
         MERGE (p)-[r:TAKES]->(m)
         SET r.start_date = datetime($start_date),
             r.time_schedule = $time_schedule,
-            r.prescribing_doctor = $prescribing_doctor
+            r.prescribing_doctor = $prescribing_doctor,
+            r.dosage = $dosage, r.frequency = $frequency, r.purpose = $purpose,
+            r.active = true, r.confirm = 'yes', r.effective_from = $effective_from
         RETURN m.name as medication
         """
         result = session.run(query,
@@ -111,7 +121,8 @@ def load_patient(session, patient_data):
             purpose=medication.get('purpose', ''),
             start_date=medication['start_date'],
             time_schedule=medication.get('time_schedule', []),
-            prescribing_doctor=medication.get('prescribing_doctor', '')
+            prescribing_doctor=medication.get('prescribing_doctor', ''),
+            effective_from=effective_from
         )
         record = result.single()
         if record:
@@ -125,7 +136,7 @@ def load_patient(session, patient_data):
         CREATE (s:Symptom {
             name: $name,
             severity: $severity,
-            timestamp: datetime($timestamp),
+            timestamp: datetime({datetime: localdatetime($timestamp), timezone: $tz}),
             duration: $duration,
             description: $description,
             context: $context
@@ -147,7 +158,8 @@ def load_patient(session, patient_data):
             patient_id=patient_data['id'],
             name=symptom['name'],
             severity=symptom['severity'],
-            timestamp=symptom['timestamp'],
+            tz=tz,
+            timestamp=symptom['timestamp'][:19],
             duration=symptom.get('duration', ''),
             description=symptom.get('description', ''),
             context=symptom.get('context', ''),
@@ -165,7 +177,7 @@ def load_patient(session, patient_data):
         CREATE (e:Event {
             type: $type,
             description: $description,
-            timestamp: datetime($timestamp),
+            timestamp: datetime({datetime: localdatetime($timestamp), timezone: $tz}),
             alert_level: $alert_level,
             metadata: $metadata
         })
@@ -176,7 +188,8 @@ def load_patient(session, patient_data):
             patient_id=patient_data['id'],
             type=event['type'],
             description=event['description'],
-            timestamp=event['timestamp'],
+            tz=tz,
+            timestamp=event['timestamp'][:19],
             alert_level=event.get('alert_level', 'low'),
             metadata=json.dumps(event.get('metadata', {}))
         )

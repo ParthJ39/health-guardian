@@ -18,6 +18,7 @@ class ChatRequest(BaseModel):
     message: str
     patient_id: str = "PAT001"
     chat_history: list = []  # Previous messages for context
+    logged_by: str = ""
 
 
 class ChatResponse(BaseModel):
@@ -26,6 +27,9 @@ class ChatResponse(BaseModel):
     message: str
     entities: Dict[str, Any] = {}
     logged: list = []
+    unclear: list = []
+    unknown: list = []
+    message_id: str | None = None
     context: Dict[str, Any] = {}
 
 
@@ -42,7 +46,7 @@ async def chat(request: ChatRequest):
     try:
         from backend.agents.guardian_agent import get_guardian_agent
         
-        logger.info(f"Processing chat: {request.message[:50]}...")
+        logger.info(f"Processing chat: {len(request.message)} characters")
         
         # Get Guardian Agent
         agent = get_guardian_agent()
@@ -51,7 +55,8 @@ async def chat(request: ChatRequest):
         result = await agent.process_message(
             user_message=request.message,
             patient_id=request.patient_id,
-            chat_history=request.chat_history
+            chat_history=request.chat_history,
+            logged_by=request.logged_by
         )
         
         logger.info("Chat processed successfully")
@@ -59,5 +64,5 @@ async def chat(request: ChatRequest):
         return ChatResponse(**result)
         
     except Exception as e:
-        logger.error(f"Error in chat endpoint: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.exception("Error in chat endpoint")
+        raise HTTPException(status_code=500, detail="Could not process the message") from e

@@ -18,7 +18,7 @@ class Settings(BaseSettings):
     neo4j_password: str = os.getenv("NEO4J_PASSWORD")
     
     # FastAPI Settings
-    api_host: str = os.getenv("API_HOST", "0.0.0.0")
+    api_host: str = os.getenv("API_HOST", "127.0.0.1")
     api_port: int = int(os.getenv("API_PORT", "8000"))
     debug_mode: bool = os.getenv("DEBUG_MODE", "True").lower() == "true"
     
@@ -28,6 +28,11 @@ class Settings(BaseSettings):
     
     # Agent Settings
     max_graph_queries: int = int(os.getenv("MAX_GRAPH_QUERIES", "5"))
+
+    # Shown whenever something sounds urgent. India: 112 (emergency), 108 (ambulance).
+    emergency_numbers: str = os.getenv("EMERGENCY_NUMBERS", "112 or 108")
+    # Used for patients who have no time zone of their own.
+    default_timezone: str = os.getenv("DEFAULT_TIMEZONE", "Asia/Kolkata")
 
     # OpenAI
     openai_api_key: str = os.getenv("OPENAI_API_KEY", "")

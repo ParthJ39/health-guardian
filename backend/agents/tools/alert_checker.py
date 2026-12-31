@@ -6,6 +6,9 @@ Determines severity and alert levels for symptoms and events.
 from typing import Dict, Any, Optional, List
 import logging
 
+from backend.config import get_settings
+from backend.core.danger import check_text, worst
+
 logger = logging.getLogger(__name__)
 
 
@@ -67,6 +70,11 @@ class AlertChecker:
             context = context or {}
             medications = medications or []
             
+            # The same danger rules that read the person's own words
+            danger = worst(check_text(symptom))
+            if danger and danger.level == "critical":
+                return self._create_critical_alert(symptom, context)
+
             # Check for critical symptoms
             if any(critical in symptom_lower for critical in self.critical_symptoms):
                 return self._create_critical_alert(symptom, context)
@@ -76,7 +84,7 @@ class AlertChecker:
                 return self._create_high_alert(symptom, severity, context)
             
             # Check for high priority symptoms
-            if any(high in symptom_lower for high in self.high_symptoms):
+            if danger or any(high in symptom_lower for high in self.high_symptoms):
                 return self._create_high_alert(symptom, severity, context)
             
             # Check for moderate symptoms
@@ -106,7 +114,7 @@ class AlertChecker:
             "alert_level": "critical",
             "requires_attention": True,
             "urgency": "immediate",
-            "recommendation": "🚨 SEEK IMMEDIATE MEDICAL ATTENTION. Call 911 or go to the emergency room.",
+            "recommendation": f"Get medical help now. Call {get_settings().emergency_numbers} or go to the nearest hospital.",
             "symptom": symptom,
             "context": context,
             "action": "emergency"
@@ -118,7 +126,7 @@ class AlertChecker:
             "alert_level": "high",
             "requires_attention": True,
             "urgency": "soon",
-            "recommendation": "⚠️ Contact your doctor today or seek medical attention soon.",
+            "recommendation": "Contact your doctor today.",
             "symptom": symptom,
             "severity": severity,
             "context": context,

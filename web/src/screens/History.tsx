@@ -1,9 +1,9 @@
 import { useMemo, useState } from 'react'
 import { t, fmt, type MessageKey } from '../i18n'
-import { buildFeed, inFilter, repeatCounts, type FeedEntry, type FeedFilter } from '../lib/care'
-import { firstName, useMedications, useSession, useSideEffects, useTimeline } from '../lib/session'
-import { dayKey, dayLabel } from '../lib/time'
-import { EntryChips } from '../components/Feed'
+import { buildFeed, inFilter, notAskedEntries, repeatCounts, type FeedEntry, type FeedFilter } from '../lib/care'
+import { firstName, useDoses, useMedications, useSession, useSideEffects, useTimeline } from '../lib/session'
+import { addDays, dayKey, dayLabel, patientNow } from '../lib/time'
+import { EntryChips, whoLabel } from '../components/Feed'
 import { Avatar, ErrorNotice, Loading } from '../components/ui'
 
 const RANGES = [7, 14, 30, 90]
@@ -19,13 +19,17 @@ export function History() {
   const [days, setDays] = useState(14)
   const [filter, setFilter] = useState<FeedFilter>('all')
   const timeline = useTimeline(patientId, days)
+  const doses = useDoses(patientId, dayKey(addDays(patientNow(), -days)), dayKey(patientNow()))
   const meds = useMedications(patientId)
   const effects = useSideEffects(meds.data)
   const repeats = useMemo(() => repeatCounts(timeline.data ?? []), [timeline.data])
 
   const groups = useMemo(() => {
     const out: { key: string; label: string; items: FeedEntry[] }[] = []
-    for (const e of buildFeed(timeline.data ?? []).filter((x) => inFilter(x.kind, filter))) {
+    const all = [...buildFeed(timeline.data ?? []), ...notAskedEntries(doses.data ?? [])]
+      .filter((x) => inFilter(x.kind, filter))
+      .sort((a, b) => b.at.getTime() - a.at.getTime())
+    for (const e of all) {
       const k = dayKey(e.at)
       let g = out[out.length - 1]
       if (!g || g.key !== k) {
@@ -35,7 +39,7 @@ export function History() {
       g.items.push(e)
     }
     return out
-  }, [timeline.data, filter])
+  }, [timeline.data, doses.data, filter])
 
   return (
     <>
@@ -76,7 +80,7 @@ export function History() {
                   <Avatar name={e.who} size="sm" />
                   <div className="row-body">
                     <p>
-                      <b>{e.who || t('feed.unknown')}</b> <span className="muted">· {e.text}</span>
+                      <b>{whoLabel(e)}</b> <span className="muted">· {e.text}</span>
                     </p>
                     <EntryChips entry={e} effects={effects} repeats={repeats} />
                   </div>

@@ -3,9 +3,10 @@ FastAPI main application for Family Health Guardian.
 Defines all REST API endpoints and WebSocket connections.
 """
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, UploadFile, File, Depends, Form
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
 from typing import Optional, List
+import asyncio
 import logging
 from datetime import datetime
 
@@ -13,14 +14,16 @@ from backend.config import get_settings
 from backend.websocket_handler import get_connection_manager
 from backend.services.llm_service import get_llm_service
 from backend.services.neo4j_service import get_neo4j_service
-from backend.models.patient import Patient, PatientUpdate, Condition
-from backend.models.medication import Medication, MedicationCreate, MedicationAdherence
-from backend.models.symptom import Symptom, SymptomCreate, SymptomQuery
-from backend.models.event import Event, EventCreate, MedicationEvent, DoctorVisitEvent
+from backend.services.care_store import get_care_store
+from backend.core.clock import valid_zone
+from backend.models.patient import Patient, PatientUpdate
+from backend.models.symptom import SymptomCreate
+from backend.models.event import EventCreate
 
 # Import chat router
 from backend.api.chat import router as chat_router
 from backend.api.crud import router as crud_router
+from backend.api.doses import router as doses_router
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
@@ -47,7 +50,8 @@ app.add_middleware(
 
 # Include routers
 app.include_router(chat_router, prefix="/api", tags=["chat"])
-app.include_router(crud_router, prefix="/api", tags=["crud"])
+app.include_router(crud_router, prefix="/api", tags=["medicines and conditions"])
+app.include_router(doses_router, prefix="/api", tags=["doses"])
 
 # Initialize services
 connection_manager = get_connection_manager()
@@ -110,86 +114,10 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
         connection_manager.disconnect(session_id)
 
 
-# ==================== VOICE ENDPOINT ====================
-
-@app.post("/api/transcribe")
-async def transcribe_audio(file: UploadFile = File(...)):
-    """Transcribe audio without processing.
-    
-    Returns:
-        {"text": "transcription"}
-    """
-    from backend.utils.audio_transcriber import AudioTranscriber
-    
-    try:
-        audio_bytes = await file.read()
-        text = AudioTranscriber.transcribe_audio(audio_bytes)
-        
-        if not text:
-            raise HTTPException(status_code=400, detail="Could not transcribe audio")
-            
-        return {"text": text}
-            
-    except Exception as e:
-        logger.error(f"Transcription error: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
-
-
-@app.post("/api/chat/voice")
-async def chat_voice(
-    patient_id: str,
-    file: UploadFile = File(...),
-    chat_history: str = Form(None)  # JSON string
-):
-    """Handle voice messages.
-    
-    1. Transcribe audio
-    2. Process as text message
-    3. Return response
-    """
-    from backend.utils.audio_transcriber import AudioTranscriber
-    from backend.agents.guardian_agent import get_guardian_agent
-    import json
-    
-    # 1. Transcribe
-    try:
-        audio_bytes = await file.read()
-        transcribed_text = AudioTranscriber.transcribe_audio(audio_bytes)
-        
-        if not transcribed_text:
-            raise HTTPException(status_code=400, detail="Could not understand audio")
-            
-    except Exception as e:
-        logger.error(f"Transcription failed: {e}")
-        raise HTTPException(status_code=500, detail=f"Transcription failed: {str(e)}")
-    
-    # 2. Process message
-    agent = get_guardian_agent()
-    
-    # Parse chat history if provided
-    history_list = []
-    if chat_history:
-        try:
-            history_list = json.loads(chat_history)
-        except:
-            pass
-            
-    # Use agent to process the transcribed text
-    result = await agent.process_message(
-        user_message=transcribed_text,
-        patient_id=patient_id,
-        chat_history=history_list
-    )
-    
-    # Return standard response format + transcription
-    result['transcription'] = transcribed_text
-    return result
-
-
 # ==================== PATIENT ENDPOINTS ====================
 
 @app.get("/api/patients")
-async def get_all_patients():
+def get_all_patients():
     """Get all patients list.
     
     Returns:
@@ -201,7 +129,7 @@ async def get_all_patients():
 
 
 @app.get("/api/patient/{patient_id}")
-async def get_patient(patient_id: str):
+def get_patient(patient_id: str):
     """Get patient information.
     
     Args:
@@ -211,7 +139,6 @@ async def get_patient(patient_id: str):
         Patient data
     """
     patient = neo4j_service.get_patient(patient_id)
-    logger.info(f"----------------->\n{patient}")
     
     if not patient:
         raise HTTPException(status_code=404, detail="Patient not found")
@@ -220,26 +147,21 @@ async def get_patient(patient_id: str):
 
 
 @app.put("/api/patient/{patient_id}")
-async def update_patient(patient_id: str, patient_update: PatientUpdate):
-    """Update patient information.
-    
-    Args:
-        patient_id: Patient identifier
-        patient_update: Updated patient data
-        
-    Returns:
-        Success message
-    """
-    # For now, return success. Full implementation would update Neo4j
-    return {
-        "status": "success",
-        "message": f"Patient {patient_id} updated",
-        "data": patient_update.dict(exclude_none=True)
-    }
+def update_patient(patient_id: str, patient_update: PatientUpdate):
+    """Change a patient's details. Only the fields sent are changed."""
+    changes = patient_update.model_dump(exclude_none=True)
+    if not changes:
+        raise HTTPException(status_code=400, detail="No fields to update")
+    if "timezone" in changes and not valid_zone(changes["timezone"]):
+        raise HTTPException(status_code=400, detail="Unknown time zone")
+    patient = get_care_store().update_patient(patient_id, changes)
+    if not patient:
+        raise HTTPException(status_code=404, detail="Patient not found")
+    return {"status": "success", "patient": patient}
 
 
 @app.post("/api/patient")
-async def create_patient(patient: Patient):
+def create_patient(patient: Patient):
     """Create a new patient.
     
     Args:
@@ -255,7 +177,7 @@ async def create_patient(patient: Patient):
 # ==================== MEDICATION ENDPOINTS ====================
 
 @app.get("/api/patient/{patient_id}/medications")
-async def get_medications(patient_id: str):
+def get_medications(patient_id: str):
     """Get all medications for a patient.
     
     Args:
@@ -268,26 +190,8 @@ async def get_medications(patient_id: str):
     return {"patient_id": patient_id, "medications": medications}
 
 
-@app.post("/api/patient/{patient_id}/medications")
-async def add_medication(patient_id: str, medication: MedicationCreate):
-    """Add a new medication to patient's regimen.
-    
-    Args:
-        patient_id: Patient identifier
-        medication: Medication data
-        
-    Returns:
-        Created medication
-    """
-    medication_data = medication.dict()
-    medication_data.pop('patient_id', None)  # Remove if exists
-    
-    created_med = neo4j_service.add_medication(patient_id, medication_data)
-    return {"status": "success", "medication": created_med}
-
-
 @app.get("/api/medication/{medication_name}/side-effects")
-async def get_side_effects(medication_name: str):
+def get_side_effects(medication_name: str):
     """Get known side effects for a medication.
     
     Args:
@@ -304,7 +208,7 @@ async def get_side_effects(medication_name: str):
 
 
 @app.get("/api/medication/interactions")
-async def check_interactions(med1: str, med2: str):
+def check_interactions(med1: str, med2: str):
     """Check for drug interactions between two medications.
     
     Args:
@@ -329,7 +233,7 @@ async def check_interactions(med1: str, med2: str):
 # ==================== SYMPTOM ENDPOINTS ====================
 
 @app.post("/api/patient/{patient_id}/symptoms")
-async def log_symptom(patient_id: str, symptom: SymptomCreate):
+def log_symptom(patient_id: str, symptom: SymptomCreate):
     """Log a new symptom for a patient.
     
     Args:
@@ -347,7 +251,7 @@ async def log_symptom(patient_id: str, symptom: SymptomCreate):
 
 
 @app.get("/api/patient/{patient_id}/symptoms")
-async def get_symptoms(
+def get_symptoms(
     patient_id: str,
     start_date: Optional[str] = None,
     end_date: Optional[str] = None
@@ -373,7 +277,7 @@ async def get_symptoms(
 # ==================== EVENT ENDPOINTS ====================
 
 @app.post("/api/patient/{patient_id}/events")
-async def log_event(patient_id: str, event: EventCreate):
+def log_event(patient_id: str, event: EventCreate):
     """Log a general health event.
     
     Args:
@@ -391,7 +295,7 @@ async def log_event(patient_id: str, event: EventCreate):
 
 
 @app.get("/api/patient/{patient_id}/timeline")
-async def get_timeline(patient_id: str, days: int = 30):
+def get_timeline(patient_id: str, days: int = 30):
     """Get patient timeline of all events and symptoms.
     
     Args:
@@ -460,13 +364,13 @@ async def generate_report(patient_id: str, start_date: str, end_date: str, forma
     from fastapi.responses import Response
     
     # Get patient data
-    patient = neo4j_service.get_patient(patient_id)
+    patient = await asyncio.to_thread(neo4j_service.get_patient, patient_id)
     if not patient:
         raise HTTPException(status_code=404, detail="Patient not found")
     
-    medications = neo4j_service.get_medications(patient_id)
-    symptoms = neo4j_service.get_symptoms(patient_id, start_date, end_date)
-    timeline = neo4j_service.get_patient_timeline(patient_id, 30)
+    medications = await asyncio.to_thread(neo4j_service.get_medications, patient_id)
+    symptoms = await asyncio.to_thread(neo4j_service.get_symptoms, patient_id, start_date, end_date)
+    timeline = await asyncio.to_thread(neo4j_service.get_patient_timeline, patient_id, 30)
     
     # Generate AI summary
     summary = await llm_service.generate_summary(symptoms, "symptom_analysis")
@@ -511,6 +415,7 @@ async def generate_report(patient_id: str, start_date: str, end_date: str, forma
 @app.on_event("startup")
 async def startup_event():
     """Application startup event."""
+    await asyncio.to_thread(get_care_store().prepare)
     logger.info("=" * 50)
     logger.info("Family Health Guardian API Starting")
     logger.info(f"Environment: {'Development' if settings.debug_mode else 'Production'}")

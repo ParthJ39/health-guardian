@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useQueries, useQuery } from '@tanstack/react-query'
 import { api, type Medication, type Patient } from './api'
+import { setZone } from './time'
 
 // Which patient is open, and who is logging on this device. Both live in
 // localStorage: there is no login yet, so "logging as" is a per-device choice.
@@ -29,6 +30,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const effectiveId = patients.some((p) => p.id === patientId) ? patientId : patients[0]?.id
   const patient = patients.find((p) => p.id === effectiveId)
+
+  setZone(patient?.timezone) // before any child reads a time
 
   const [asMap, setAsMap] = useState<Record<string, string>>({})
   const stored = effectiveId ? (asMap[effectiveId] ?? localStorage.getItem(asKey(effectiveId))) : null
@@ -78,6 +81,16 @@ export const firstName = (p?: Patient) => p?.name.split(' ')[0] ?? ''
 
 export function useMedications(id?: string) {
   return useQuery({ queryKey: ['meds', id], queryFn: () => api.medications(id!), enabled: !!id })
+}
+
+/** Dose records. Today's when no dates are given. */
+export function useDoses(id: string | undefined, from?: string, to?: string) {
+  return useQuery({
+    queryKey: ['doses', id, from ?? 'today', to ?? ''],
+    queryFn: () => api.doses(id!, from, to),
+    enabled: !!id,
+    refetchInterval: 30_000,
+  })
 }
 
 export function useTimeline(id: string | undefined, days: number) {

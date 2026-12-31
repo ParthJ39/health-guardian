@@ -5,7 +5,7 @@ import { t } from '../i18n'
 import { api } from '../lib/api'
 import { capitalise } from '../lib/care'
 import { firstName, useMedications, useSession } from '../lib/session'
-import { addDays, isoDate, parseStamp, whenLabel } from '../lib/time'
+import { addDays, isoDate, parseStamp, patientNow, whenLabel } from '../lib/time'
 import { RichText } from '../components/RichText'
 import { ErrorNotice, Skeleton, errorText } from '../components/ui'
 
@@ -19,7 +19,7 @@ export function Report() {
 
   // The backend treats end_date as midnight (known bug 13), so ask for tomorrow
   // to include today's entries.
-  const range = () => ({ start: isoDate(addDays(new Date(), -days)), end: isoDate(addDays(new Date(), 1)) })
+  const range = () => ({ start: isoDate(addDays(patientNow(), -days)), end: isoDate(patientNow()) })
 
   const report = useMutation({
     mutationKey: ['report', patientId, days],
@@ -35,7 +35,7 @@ export function Report() {
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
       a.href = url
-      a.download = `${name || 'patient'}-health-report-${isoDate(new Date())}.pdf`
+      a.download = `${name || 'patient'}-health-report-${isoDate(patientNow())}.pdf`
       a.click()
       setTimeout(() => URL.revokeObjectURL(url), 2000)
     },

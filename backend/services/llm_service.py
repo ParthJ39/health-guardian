@@ -19,7 +19,6 @@ from backend.config import get_settings
 logger = logging.getLogger(__name__)
 settings = get_settings()
 
-UNAVAILABLE_MESSAGE = "I apologize, but I'm having trouble generating a response right now. Please try again."
 HISTORY_LIMIT = 20
 
 
@@ -37,7 +36,7 @@ class ExtractedMedication(BaseModel):
 
 
 class ExtractedEvent(BaseModel):
-    type: Literal["doctor_visit", "measurement", "note", "question"]
+    type: Literal["doctor_visit", "measurement", "note", "question", "safety_incident"]
     description: str
 
 
@@ -70,6 +69,12 @@ or mix of languages (for example Hindi in Latin script).
 - severity: use the user's wording. If none is given, use "moderate".
 - context: when or how it happened, or an empty string.
 - Do not extract symptoms the user says they do not have.
+- medications action: "took" only when a dose was taken ("le li", "kha li"). "taking" means they are on
+  it in general. "missed" or "forgot" only when a dose was not taken.
+- If a dose was taken but no medicine is named ("took my tablets", "dawai le li"), use the name "medicines".
+- events: "measurement" for readings such as blood pressure; "question" for anything they ask about
+  health or medicines; "safety_incident" for falls, wandering, leaving the gas or door open;
+  "note" for other useful facts. Leave greetings and small talk out.
 """
 
 PRESCRIPTION_INSTRUCTIONS = """
@@ -143,7 +148,7 @@ class LLMService:
         system_instruction: Optional[str] = None,
         chat_history: Optional[list] = None,
     ) -> AsyncIterator[str]:
-        """Stream a reply grounded in the knowledge graph context."""
+        """Stream a reply grounded in the knowledge graph context. Raises if the call fails."""
         instructions = (
             f"{system_instruction or GUARDIAN_SYSTEM_INSTRUCTION}\n\n"
             f"Context from knowledge graph:\n{json.dumps(context, indent=2)}"
@@ -157,31 +162,12 @@ class LLMService:
         ]
         messages.append({"role": "user", "content": user_message})
 
-        try:
-            async with self.client.responses.stream(
-                instructions=instructions, input=messages, **self.options
-            ) as stream:
-                async for event in stream:
-                    if event.type == "response.output_text.delta":
-                        yield event.delta
-        except Exception as e:
-            logger.error(f"Stream generation error: {e}")
-            yield UNAVAILABLE_MESSAGE
-
-    async def generate_response(
-        self,
-        user_message: str,
-        context: Dict[str, Any],
-        system_instruction: Optional[str] = None,
-        chat_history: Optional[list] = None,
-    ) -> str:
-        """Generate a complete reply (non-streaming callers)."""
-        chunks = [
-            chunk async for chunk in self.generate_response_stream(
-                user_message, context, system_instruction, chat_history
-            )
-        ]
-        return "".join(chunks).strip()
+        async with self.client.responses.stream(
+            instructions=instructions, input=messages, **self.options
+        ) as stream:
+            async for event in stream:
+                if event.type == "response.output_text.delta":
+                    yield event.delta
 
     async def generate_summary(self, data: List[Dict[str, Any]], summary_type: str) -> str:
         """Generate a short summary for reports."""

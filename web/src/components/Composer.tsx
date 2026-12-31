@@ -1,10 +1,8 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
-import { Check, Mic, PhoneCall, SendHorizontal, Square } from 'lucide-react'
+import { Check, PhoneCall, SendHorizontal } from 'lucide-react'
 import { t } from '../i18n'
-import { api } from '../lib/api'
 import { useChat, type ChatTurn } from '../lib/chat'
 import { firstName, useSession } from '../lib/session'
-import { MicDenied, startRecording } from '../lib/voice'
 import { Avatar, Sheet } from './ui'
 import { RichText } from './RichText'
 
@@ -28,8 +26,6 @@ export function useComposer() {
   return c
 }
 
-const URGENT = new Set(['high', 'critical'])
-
 function savedLabel(item: string) {
   // backend sends "symptom: dizziness" / "medication event: Metformin"
   const [, rest] = item.split(': ')
@@ -37,7 +33,6 @@ function savedLabel(item: string) {
 }
 
 function Turn({ turn }: { turn: ChatTurn }) {
-  const { patient } = useSession()
   if (turn.role === 'user') {
     return (
       <div className={`turn turn--user${turn.failed ? ' turn--failed' : ''}`}>
@@ -47,13 +42,13 @@ function Turn({ turn }: { turn: ChatTurn }) {
   }
   return (
     <div className="turn turn--assistant" aria-live="polite">
-      {turn.alert && URGENT.has(turn.alert) && (
+      {turn.urgent && (
         <div className="urgent" role="alert">
           <b>
             <PhoneCall size={18} aria-hidden="true" />
-            {t('composer.urgent.title')}
+            {t(turn.urgent.level === 'critical' ? 'composer.urgent.title' : 'composer.urgent.high')}
           </b>
-          <span>{t('composer.urgent.body', { name: firstName(patient) })}</span>
+          <span>{turn.urgent.text}</span>
         </div>
       )}
       {turn.saved && (
@@ -70,6 +65,11 @@ function Turn({ turn }: { turn: ChatTurn }) {
           )}
         </div>
       )}
+      {turn.notices?.map((n) => (
+        <p key={n} className="notice">
+          {n}
+        </p>
+      ))}
       {turn.text ? (
         <RichText text={turn.text} />
       ) : (
@@ -85,22 +85,17 @@ function Turn({ turn }: { turn: ChatTurn }) {
   )
 }
 
-type Voice = 'idle' | 'recording' | 'transcribing'
-
 export function ComposerBox({ autoFocus }: { autoFocus?: boolean }) {
   const { patient, loggingAs } = useSession()
   const { turns, busy, send } = useComposer()
   const [text, setText] = useState('')
-  const [voice, setVoice] = useState<Voice>('idle')
   const [problem, setProblem] = useState('')
-  const rec = useRef<Awaited<ReturnType<typeof startRecording>> | null>(null)
   const area = useRef<HTMLTextAreaElement>(null)
   const threadEnd = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     threadEnd.current?.scrollIntoView({ block: 'nearest' })
   }, [turns])
-  useEffect(() => () => rec.current?.cancel(), [])
 
   const grow = () => {
     const el = area.current
@@ -119,34 +114,6 @@ export function ComposerBox({ autoFocus }: { autoFocus?: boolean }) {
     if (!ok) {
       setText(value)
       setProblem(t('composer.failed'))
-    }
-  }
-
-  const toggleVoice = async () => {
-    setProblem('')
-    if (voice === 'recording' && rec.current) {
-      setVoice('transcribing')
-      try {
-        const wav = await rec.current.stop()
-        const said = await api.transcribe(wav)
-        setText((v) => (v ? v + ' ' : '') + said)
-        requestAnimationFrame(() => {
-          grow()
-          area.current?.focus()
-        })
-      } catch {
-        setProblem(t('composer.voiceFailed'))
-      } finally {
-        rec.current = null
-        setVoice('idle')
-      }
-      return
-    }
-    try {
-      rec.current = await startRecording()
-      setVoice('recording')
-    } catch (e) {
-      setProblem(e instanceof MicDenied ? t('composer.micDenied') : t('composer.voiceFailed'))
     }
   }
 
@@ -172,12 +139,6 @@ export function ComposerBox({ autoFocus }: { autoFocus?: boolean }) {
           void submit()
         }}
       >
-        {voice === 'recording' ? (
-          <div className="rec" role="status">
-            <span className="rec-dot" aria-hidden="true" />
-            <span>{t('composer.listening')}</span>
-          </div>
-        ) : (
           <textarea
             ref={area}
             value={text}
@@ -195,27 +156,16 @@ export function ComposerBox({ autoFocus }: { autoFocus?: boolean }) {
             }}
             placeholder={t('composer.placeholder', { name: firstName(patient) })}
             aria-label={t('composer.title')}
-            disabled={voice === 'transcribing'}
           />
-        )}
         <div className="composer-row">
           <span className="meta inline-who">
             <Avatar name={loggingAs} size="sm" />
-            {voice === 'transcribing' ? t('composer.transcribing') : t('composer.as', { name: loggingAs || '—' })}
+            {t('composer.as', { name: loggingAs || '—' })}
           </span>
-          <button
-            type="button"
-            className={`btn btn--small${voice === 'recording' ? ' btn--danger' : ''}`}
-            onClick={toggleVoice}
-            disabled={voice === 'transcribing' || busy}
-          >
-            {voice === 'recording' ? <Square size={16} aria-hidden="true" /> : <Mic size={18} aria-hidden="true" />}
-            {voice === 'recording' ? t('composer.stop') : t('composer.speak')}
-          </button>
           <button
             type="submit"
             className="btn btn--ink btn--small btn--icon"
-            disabled={!text.trim() || busy || voice !== 'idle'}
+            disabled={!text.trim() || busy}
             aria-label={t('composer.send')}
           >
             <SendHorizontal size={18} aria-hidden="true" />

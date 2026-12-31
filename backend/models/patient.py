@@ -39,6 +39,7 @@ class Patient(BaseModel):
     updated_at: Optional[datetime] = Field(None, description="Last update timestamp")
     emergency_contact: Optional[str] = Field(None, description="Emergency contact information")
     care_circle: List[str] = Field(default_factory=list, description="Family members and carers who log for this patient")
+    timezone: Optional[str] = Field(None, description="Where the patient lives, e.g. 'Asia/Kolkata'")
     
     class Config:
         json_schema_extra = {
@@ -66,6 +67,8 @@ class PatientUpdate(BaseModel):
     age: Optional[int] = Field(None, ge=0, le=150)
     gender: Optional[str] = None
     emergency_contact: Optional[str] = None
+    care_circle: Optional[List[str]] = None
+    timezone: Optional[str] = None
     
     class Config:
         json_schema_extra = {

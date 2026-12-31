@@ -1,326 +1,239 @@
-"""
-Guardian Agent orchestrator for Family Health Guardian.
-Coordinates tool usage and manages the agent workflow.
+"""One path for every message, whether it comes from the web chat or the bot.
+
+    1. danger words      plain rules, needs neither AI nor database
+    2. keep the message  exactly as it was said
+    3. read it           AI turns words into symptoms, medicines and events
+    4. triage            plain rules on what was read; can only raise the level
+    5. save the entries  each linked to the original message
+    6. reply             web: AI-written. Bot: fixed sentences (backend/bot)
 """
 
-from typing import Dict, Any, Optional
-import json
+import asyncio
 import logging
-from backend.agents.tools.graph_tool import get_graph_tool
-from backend.agents.tools.entity_extractor import get_entity_extractor
-from backend.agents.tools.alert_checker import get_alert_checker
+from typing import Any, Callable, Dict, List, Optional
+
 from backend.agents.prompts.system_prompts import GUARDIAN_SYSTEM_INSTRUCTION
-from backend.services.llm_service import get_llm_service
-from backend.services.neo4j_service import get_neo4j_service
+from backend.agents.tools.alert_checker import get_alert_checker
+from backend.config import get_settings
+from backend.core import doses as D
+from backend.core.danger import check_text, urgent_reply, worse, worst
 
 logger = logging.getLogger(__name__)
 
-ALERT_RANK = {'low': 0, 'medium': 1, 'high': 2, 'critical': 3}
+NOT_SAVED = "Your message was not saved, because the health record can't be reached right now. Please try again in a few minutes."
+UNREAD = "I've kept your message but couldn't read it. Please try again, or mark it on the Today screen."
+SAVED_NO_REPLY = "Your entry is saved, but I couldn't write a reply just now."
 
-
-def highest_alert_level(alerts: list) -> str:
-    """Most severe alert level, by clinical rank (not alphabetical)."""
-    levels = [a.get('alert_level', 'low') for a in alerts] + ['low']
-    return max(levels, key=lambda level: ALERT_RANK.get(level, 0))
-
-
-def medication_event_type(action: Optional[str]) -> str:
-    """Map an extracted medication action to the event type adherence reads."""
-    if action in ('took', 'taking'):
-        return 'medication_taken'
-    if action in ('missed', 'forgot'):
-        return 'medication_missed'
-    return 'medication_mentioned'
+KNOWN_EVENTS = {"doctor_visit", "measurement", "note", "question", "safety_incident"}
 
 
 class GuardianAgent:
-    """
-    Guardian Agent orchestrator.
-    Manages the workflow of processing user messages with tools and AI.
-    """
-    
-    def __init__(self):
-        """Initialize Guardian Agent with tools and services."""
-        self.graph_tool = get_graph_tool()
-        self.entity_extractor = get_entity_extractor()
+    def __init__(self, care=None, llm=None, side_effects: Optional[Callable[[str], List[str]]] = None):
+        if care is None:
+            from backend.services.care import get_care
+            care = get_care()
+        if llm is None:
+            from backend.services.llm_service import get_llm_service
+            llm = get_llm_service()
+        if side_effects is None:
+            from backend.services.neo4j_service import get_neo4j_service
+            side_effects = get_neo4j_service().get_side_effects
+        self.care, self.llm, self.side_effects = care, llm, side_effects
         self.alert_checker = get_alert_checker()
-        self.llm = get_llm_service()
-        self.neo4j = get_neo4j_service()
-        
-        logger.info("Guardian Agent initialized with all tools")
-    
-    async def process_message(
-        self,
-        user_message: str,
-        patient_id: str = "PAT001",
-        chat_history: list = [],
-        logged_by: str = ""
-    ) -> Dict[str, Any]:
-        """Process a user message through the complete agent workflow.
-        
-        Args:
-            user_message: User's input message
-            patient_id: Patient identifier
-            
-        Returns:
-            Response dictionary with AI response and metadata
-        """
-        logger.info(f"Processing message for patient {patient_id}: {user_message[:50]}...")
-        
-        try:
-            # Step 1: Extract entities
-            logger.info("Step 1: Extracting entities...")
-            entities = await self.entity_extractor.execute(user_message)
-            
-            # Step 2: Query graph for context
-            logger.info("Step 2: Querying knowledge graph...")
-            context = {}
-            
-            # Get patient medications and conditions
-            med_result = self.graph_tool.execute(
-                query_type="get_medications",
-                patient_id=patient_id
-            )
-            context['current_medications'] = med_result.get('medications', [])
-            
-            patient_profile = self.neo4j.get_patient(patient_id)
-            context['conditions'] = patient_profile.get('conditions', []) if patient_profile else []
-            
-            # Check for side effects if symptoms present
-            side_effects_found = []
-            for symptom in entities.get('symptoms', []):
-                symptom_name = symptom.get('name', '').lower()
-                
-                for med in context['current_medications']:
-                    med_name = med.get('name')
-                    if med_name:
-                        se_result = self.graph_tool.execute(
-                            query_type="get_side_effects",
-                            medication_name=med_name
-                        )
-                        side_effects = se_result.get('side_effects', [])
-                        
-                        # Check if symptom matches known side effect
-                        if any(symptom_name in se.lower() for se in side_effects):
-                            side_effects_found.append({
-                                'medication': med_name,
-                                'symptom': symptom_name,
-                                'known_side_effect': True
-                            })
-            
-            context['potential_side_effects'] = side_effects_found
-            
-            # Step 3: Check alert levels for symptoms
-            logger.info("Step 3: Checking alert levels...")
-            alerts = []
-            for symptom in entities.get('symptoms', []):
-                alert_result = self.alert_checker.execute(
-                    symptom=symptom.get('name'),
-                    severity=symptom.get('severity'),
-                    context={'original_text': user_message},
-                    medications=[m.get('name') for m in context['current_medications']]
-                )
-                alerts.append(alert_result)
-            
-            context['alerts'] = alerts
-            
-            # Step 4: Log to graph
-            logger.info("Step 4: Logging to graph...")
-            logged_items = []
-            
-            # Log symptoms
-            for symptom in entities.get('symptoms', []):
-                try:
-                    symptom_data = {
-                        'name': symptom.get('name'),
-                        'severity': symptom.get('severity', 'moderate'),
-                        'description': user_message,
-                        'context': symptom.get('context', ''),
-                        'logged_by': logged_by
-                    }
-                    self.neo4j.log_symptom(patient_id, symptom_data)
-                    logged_items.append(f"symptom: {symptom.get('name')}")
-                except Exception as e:
-                    logger.error(f"Error logging symptom: {e}")
-            
-            # Log medication events
-            for medication in entities.get('medications', []):
-                try:
-                    event_data = {
-                        'type': medication_event_type(medication.get('action')),
-                        'logged_by': logged_by,
-                        'description': f"{medication.get('action', 'Mentioned')} {medication.get('name')}",
-                        'alert_level': 'medium' if medication.get('action') in ['missed', 'forgot'] else 'low',
-                        'metadata': json.dumps(medication)
-                    }
-                    self.neo4j.log_event(patient_id, event_data)
-                    logged_items.append(f"medication event: {medication.get('name')}")
-                except Exception as e:
-                    logger.error(f"Error logging medication event: {e}")
-            
-            # Step 5: Generate AI response
-            logger.info("Step 5: Generating AI response...")
-            response_text = await self.llm.generate_response(
-                user_message=user_message,
-                context=context,
-                system_instruction=GUARDIAN_SYSTEM_INSTRUCTION,
-                chat_history=chat_history
-            )
-            
-            # Compile final response
-            result = {
-                'status': 'success',
-                'message': response_text,
-                'entities': entities,
-                'logged': logged_items,
-                'context': {
-                    'medication_count': len(context['current_medications']),
-                    'potential_side_effects': side_effects_found,
-                    'alerts': alerts,
-                    'highest_alert': highest_alert_level(alerts)
-                }
-            }
-            
-            logger.info("Message processed successfully")
-            return result
-            
-        except Exception as e:
-            logger.error(f"Error processing message: {e}")
-            import traceback
-            traceback.print_exc()
-            
-            return {
-                'status': 'error',
-                'message': "I encountered an error processing your message. Please try again.",
-                'error': str(e)
-            }
 
-    async def process_message_stream(
-        self,
-        user_message: str,
-        patient_id: str = "PAT001",
-        chat_history: list = [],
-        logged_by: str = ""
-    ):
-        """Process a user message and stream the response back chunk by chunk.
-        
-        Yields dictionaries with type ('metadata' or 'content' or 'error') and data.
+    # ---------- steps 2 to 5 ----------
+
+    async def record(self, text: str, patient_id: str, by: str = "", channel: str = "web", external_id: str = "") -> Dict[str, Any]:
+        """Keep, read and save one message. Never raises: the status says what happened.
+
+        status: saved | unread (kept, but not understood) | not_saved | duplicate
         """
-        logger.info(f"Stream-Processing message for patient {patient_id}: {user_message[:50]}...")
-        
+        danger = worst(check_text(text))
+        level = danger.level if danger else "low"
         try:
-            # Step 1: Extract entities
-            logger.info("Step 1: Extracting entities...")
-            entities = await self.entity_extractor.execute(user_message)
-            
-            # Step 2: Query graph for context
-            logger.info("Step 2: Querying knowledge graph...")
-            context = {}
-            # Get patient medications and conditions
-            med_result = self.graph_tool.execute(query_type="get_medications", patient_id=patient_id)
-            context['current_medications'] = med_result.get('medications', [])
-            
-            patient_profile = self.neo4j.get_patient(patient_id)
-            context['conditions'] = patient_profile.get('conditions', []) if patient_profile else []
-            
-            side_effects_found = []
-            for symptom in entities.get('symptoms', []):
-                symptom_name = symptom.get('name', '').lower()
-                for med in context['current_medications']:
-                    med_name = med.get('name')
-                    if med_name:
-                        se_result = self.graph_tool.execute(query_type="get_side_effects", medication_name=med_name)
-                        side_effects = se_result.get('side_effects', [])
-                        if any(symptom_name in se.lower() for se in side_effects):
-                            side_effects_found.append({
-                                'medication': med_name, 'symptom': symptom_name, 'known_side_effect': True
-                            })
-            context['potential_side_effects'] = side_effects_found
-            
-            # Step 3: Check alert levels for symptoms
-            logger.info("Step 3: Checking alert levels...")
-            alerts = []
-            for symptom in entities.get('symptoms', []):
-                alert_result = self.alert_checker.execute(
-                    symptom=symptom.get('name'), severity=symptom.get('severity'),
-                    context={'original_text': user_message},
-                    medications=[m.get('name') for m in context['current_medications']]
-                )
-                alerts.append(alert_result)
-            context['alerts'] = alerts
-            
-            # Step 4: Log to graph
-            logger.info("Step 4: Logging to graph...")
-            logged_items = []
-            for symptom in entities.get('symptoms', []):
-                try:
-                    symptom_data = {
-                        'name': symptom.get('name'), 'severity': symptom.get('severity', 'moderate'),
-                        'description': user_message, 'context': symptom.get('context', ''),
-                        'logged_by': logged_by
-                    }
-                    self.neo4j.log_symptom(patient_id, symptom_data)
-                    logged_items.append(f"symptom: {symptom.get('name')}")
-                except Exception as e:
-                    logger.error(f"Error logging symptom: {e}")
-            for medication in entities.get('medications', []):
-                try:
-                    event_data = {
-                        'type': medication_event_type(medication.get('action')),
-                        'logged_by': logged_by,
-                        'description': f"{medication.get('action', 'Mentioned')} {medication.get('name')}",
-                        'alert_level': 'medium' if medication.get('action') in ['missed', 'forgot'] else 'low',
-                        'metadata': json.dumps(medication)
-                    }
-                    self.neo4j.log_event(patient_id, event_data)
-                    logged_items.append(f"medication event: {medication.get('name')}")
-                except Exception as e:
-                    logger.error(f"Error logging medication event: {e}")
-            
-            # Yield the metadata immediately
-            metadata = {
-                'status': 'success',
-                'entities': entities,
-                'logged': logged_items,
-                'context': {
-                    'medication_count': len(context['current_medications']),
-                    'potential_side_effects': side_effects_found,
-                    'alerts': alerts,
-                    'highest_alert': highest_alert_level(alerts)
-                }
-            }
-            yield {"type": "metadata", "data": metadata}
-            
-            # Step 5: Stream AI response
-            logger.info("Step 5: Streaming AI response...")
+            message = await asyncio.to_thread(self.care.keep_message, patient_id, text, by, channel, external_id)
+        except Exception:
+            logger.exception("Could not keep a message")
+            return self._outcome("not_saved", level, danger)
+        if message is None:
+            return self._outcome("duplicate", level, danger)
+        return await self.read(message)
+
+    async def read(self, message: Dict, retry: bool = False) -> Dict[str, Any]:
+        """Steps 3 to 5 for a kept message. Also used to try an unread one again."""
+        text = message["text"]
+        danger = worst(check_text(text))
+        level = danger.level if danger else "low"
+        try:
+            entities = await self.llm.extract_entities(text)
+        except Exception as e:
+            logger.error(f"Could not read a message: {type(e).__name__}")
+            try:
+                await asyncio.to_thread(self._mark_unread, message)
+            except Exception:
+                logger.exception("Could not mark a message as unread")
+            return self._outcome("unread", level, danger, message=message)
+        try:
+            return await asyncio.to_thread(self._save, message, entities, level, danger)
+        except Exception:
+            logger.exception("Could not save the entries of a message")
+            return self._outcome("not_saved", level, danger, message=message)
+
+    def _outcome(self, status: str, level: str, danger, message: Optional[Dict] = None, **more) -> Dict[str, Any]:
+        return {"status": status, "level": level, "danger": danger, "message": message, "entities": {}, "logged": [], "saved": [],
+                "unclear": [], "unknown": [], "questions": [], "alerts": [], "side_effects": [], "medications": [], "conditions": [], **more}
+
+    def _mark_unread(self, message: Dict) -> None:
+        self.care.store.update("Message", message["id"], {
+            "state": "unread", "attempts": message.get("attempts", 0) + 1, "tried_at": D.to_utc_text(self.care.now())})
+        patient = self.care.store.patient(message["patient_id"]) or {"id": message["patient_id"]}
+        self.care.log_event(patient, "unread_message", message["text"], message["by"], message_id=message["id"],
+                            entry_id=f"unread:{message['id']}", at=D.from_text(message["at"]))
+
+    def _save(self, message: Dict, entities: Dict, level: str, danger) -> Dict[str, Any]:
+        care, by, mid, text = self.care, message["by"], message["id"], message["text"]
+        patient = care.store.patient(message["patient_id"])
+        if not patient:
+            raise LookupError("No such patient")
+        meds = care.store.medicines(patient["id"])
+        said_at = D.from_text(message["at"])
+        out = self._outcome("saved", level, danger, message=message, entities=entities)
+        care.store.remove_entry(patient["id"], f"unread:{mid}")
+
+        def saved(kind: str, words: str):
+            out["logged"].append(f"{kind}: {words}")
+            out["saved"].append(words)
+
+        for symptom in entities.get("symptoms") or []:
+            alert = self.alert_checker.execute(symptom=symptom["name"], severity=symptom.get("severity"), context={})
+            out["alerts"].append(alert)
+            out["level"] = worse(out["level"], alert["alert_level"])
+            for med in meds:
+                if any(symptom["name"].lower() in effect.lower() for effect in self.side_effects(med["name"])):
+                    out["side_effects"].append({"medication": med["name"], "symptom": symptom["name"], "known_side_effect": True})
+            care.log_symptom(patient, symptom, text, by, mid, said_at)
+            details = ", ".join(x for x in (symptom["name"], symptom.get("severity"), symptom.get("context")) if x)
+            saved("symptom", details)
+
+        for medicine in entities.get("medications") or []:
+            self._save_medicine(patient, meds, medicine, by, mid, message["channel"], out, saved, said_at)
+
+        for event in entities.get("events") or []:
+            kind = event["type"] if event["type"] in KNOWN_EVENTS else "note"
+            severity = "high" if kind == "safety_incident" else "low"
+            out["level"] = worse(out["level"], severity)
+            care.log_event(patient, kind, event["description"], by, severity, message_id=mid, at=said_at)
+            if kind == "question":
+                out["questions"].append(event["description"])
+            saved({"measurement": "reading", "doctor_visit": "visit"}.get(kind, kind.replace("_", " ")), event["description"])
+
+        nothing = not (out["logged"] or out["unclear"] or out["unknown"])
+        if nothing and len(text.split()) >= 3 and not text.strip().endswith("?"):
+            care.log_event(patient, "note", text, by, message_id=mid, at=said_at)
+            saved("note", text)
+
+        care.store.update("Message", mid, {"state": "read"})
+        out["medications"] = [{k: m.get(k) for k in ("name", "dosage", "frequency", "purpose", "time_schedule", "prescribing_doctor")} for m in meds]
+        out["conditions"] = self._conditions(patient["id"])
+        return out
+
+    def _save_medicine(self, patient, meds, medicine, by, mid, channel, out, saved, said_at) -> None:
+        care, name, action = self.care, medicine.get("name") or "", medicine.get("action")
+        if action in ("took", "missed", "forgot"):
+            status = D.TAKEN if action == "took" else D.SKIPPED
+            matches = care.match(patient, name)
+            if len(matches) == 1:
+                dose = care.set_status(matches[0]["id"], status, by, channel, mid)
+                saved("medication event", f"{dose['label']} {dose['time']}" + ("" if status == D.TAKEN else " skipped"))
+                return
+            if matches:
+                out["unclear"].append({"said": name, "status": status, "times": [d["time"] for d in matches], "dose_ids": [d["id"] for d in matches],
+                                       "labels": [d["label"] for d in matches]})
+                return
+        known = next((m for m in meds if D.same_medicine(name, m)), None)
+        if not known:
+            if not D.is_generic(name):
+                care.log_event(patient, "note", f"Mentioned {name}, which is not on the medicine list", by, message_id=mid, at=said_at)
+                out["unknown"].append(name)
+            return
+        if action == "took" and known.get("repeat") == "as_needed":
+            care.log_event(patient, "medication_taken", f"Took {D.label(known)}", by, metadata={"medication": known["name"]}, message_id=mid, at=said_at)
+            saved("medication event", D.label(known))
+            return
+        words = {"took": "Said they took", "missed": "Said they missed", "forgot": "Said they forgot"}.get(action, "Mentioned")
+        care.log_event(patient, "medication_mentioned", f"{words} {D.label(known)}", by, metadata={"medication": known["name"]}, message_id=mid, at=said_at)
+        saved("note", f"{words.lower()} {D.label(known)}")
+
+    def _conditions(self, patient_id: str) -> List[Dict]:
+        neo4j = getattr(self.care.store, "neo4j", None)
+        patient = neo4j.get_patient(patient_id) if neo4j else None
+        return (patient or {}).get("conditions", [])
+
+    # ---------- web chat ----------
+
+    async def process_message_stream(self, user_message: str, patient_id: str, chat_history: Optional[list] = None, logged_by: str = ""):
+        """Yields {"type": urgent | notice | metadata | content, "data": ...}. Urgent advice always comes first."""
+        numbers = get_settings().emergency_numbers
+        danger = worst(check_text(user_message))
+        if danger:
+            yield {"type": "urgent", "data": {"level": danger.level, "category": danger.category, "text": urgent_reply(danger, numbers)}}
+
+        out = await self.record(user_message, patient_id, logged_by)
+        if not danger and out["status"] == "saved" and out["level"] in ("high", "critical"):
+            alert = max(out["alerts"] or [{"alert_level": out["level"]}], key=lambda a: a["alert_level"] == out["level"])
+            text = alert.get("recommendation") or f"Please contact your doctor today. If anyone is in danger, call {numbers}."
+            yield {"type": "urgent", "data": {"level": out["level"], "category": "medical", "text": text}}
+
+        yield {"type": "metadata", "data": {
+            "status": out["status"], "logged": out["logged"], "unclear": out["unclear"], "unknown": out["unknown"], "entities": out["entities"],
+            "message_id": (out["message"] or {}).get("id"),
+            "context": {"medication_count": len(out["medications"]), "potential_side_effects": out["side_effects"],
+                        "alerts": out["alerts"], "highest_alert": out["level"]},
+        }}
+        if out["status"] == "not_saved":
+            yield {"type": "content", "data": NOT_SAVED}
+            return
+        if out["status"] == "unread":
+            yield {"type": "content", "data": UNREAD}
+            return
+        for item in out["unclear"]:
+            yield {"type": "notice", "data": {"text": f"I didn't mark {item['said'] or 'the medicines'}: more than one dose could match "
+                                                      f"({', '.join(item['times'])}). Please mark the right one on the Today screen."}}
+        for name in out["unknown"]:
+            yield {"type": "notice", "data": {"text": f"{name} is not on the medicine list, so I saved this as a note."}}
+        if danger and danger.category == "suicide":
+            return  # the fixed reply stands alone
+
+        context = {"current_medications": out["medications"], "conditions": out["conditions"], "potential_side_effects": out["side_effects"],
+                   "alerts": out["alerts"], "saved_from_this_message": out["logged"], "not_marked_because_unclear": out["unclear"]}
+        wrote = False
+        try:
             async for chunk in self.llm.generate_response_stream(
-                user_message=user_message,
-                context=context,
-                system_instruction=GUARDIAN_SYSTEM_INSTRUCTION,
-                chat_history=chat_history
-            ):
+                    user_message=user_message, context=context, system_instruction=GUARDIAN_SYSTEM_INSTRUCTION, chat_history=chat_history or []):
+                wrote = True
                 yield {"type": "content", "data": chunk}
-                
         except Exception as e:
-            logger.error(f"Error process streaming message: {e}")
-            import traceback
-            traceback.print_exc()
-            yield {
-                "type": "error", 
-                "data": {"status": "error", "message": "I encountered an error processing your message. Please try again."}
-            }
+            logger.error(f"Could not write a reply: {type(e).__name__}")
+            if not wrote:
+                yield {"type": "content", "data": SAVED_NO_REPLY if out["logged"] else UNREAD}
+
+    async def process_message(self, user_message: str, patient_id: str, chat_history: Optional[list] = None, logged_by: str = "") -> Dict[str, Any]:
+        """The same path in one piece, for callers that cannot stream."""
+        result: Dict[str, Any] = {"message": ""}
+        async for part in self.process_message_stream(user_message, patient_id, chat_history, logged_by):
+            if part["type"] == "metadata":
+                result.update(part["data"])
+            elif part["type"] == "content":
+                result["message"] += part["data"]
+            else:
+                result["message"] += part["data"]["text"] + "\n\n"
+        return result
 
 
-# Global instance
 _guardian_agent: Optional[GuardianAgent] = None
 
 
 def get_guardian_agent() -> GuardianAgent:
-    """Get or create the global Guardian Agent instance.
-    
-    Returns:
-        GuardianAgent instance
-    """
     global _guardian_agent
     if _guardian_agent is None:
         _guardian_agent = GuardianAgent()

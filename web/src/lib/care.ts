@@ -1,8 +1,8 @@
 // Plain rules that turn raw logs into what the Today screen shows. No AI here:
 // every flag must be explainable in one sentence.
 
-import type { EventData, Medication, SymptomData, TimelineItem } from './api'
-import { addDays, atTime, dayKey, isSameDay, parseStamp } from './time'
+import type { DoseRecord, DoseStatus, EventData, SymptomData, TimelineItem } from './api'
+import { addDays, atTime, dayKey, parseStamp, patientNow } from './time'
 import { t, type MessageKey } from '../i18n'
 
 export type SlotPart = 'morning' | 'afternoon' | 'evening' | 'night'
@@ -29,79 +29,40 @@ export function parseMeta(e: EventData): Record<string, unknown> {
 
 // ---------- dose slots ----------
 
-export interface Dose {
-  med: Medication
-  taken?: { who: string; at: Date }
-}
-
 export type SlotState = 'done' | 'late' | 'due' | 'upcoming'
 
 export interface Slot {
   time: string
-  doses: Dose[]
+  doses: DoseRecord[]
   state: SlotState
 }
 
 const LATE_AFTER_MIN = 60
 
-export function buildSlots(meds: Medication[], timeline: TimelineItem[], now = new Date()): Slot[] {
-  const taken = timeline
-    .filter((i): i is Extract<TimelineItem, { type: 'event' }> => i.type === 'event')
-    .filter((i) => i.data.type === 'medication_taken' && isSameDay(parseStamp(i.timestamp), now))
-    .map((i) => {
-      const meta = parseMeta(i.data)
-      return {
-        med: String(meta.medication ?? meta.name ?? ''),
-        scheduled: typeof meta.scheduled === 'string' ? meta.scheduled : undefined,
-        who: i.data.logged_by ?? '',
-        at: parseStamp(i.timestamp),
-      }
-    })
-    .filter((x) => x.med)
-    .sort((a, b) => a.at.getTime() - b.at.getTime())
+/** A person has said what happened. "No reply" and "not asked" are not answers. */
+export const isAnswered = (s: DoseStatus) => s === 'taken' || s === 'skipped' || s === 'not_sure'
 
-  const byTime = new Map<string, Dose[]>()
-  for (const med of meds) {
-    for (const time of med.time_schedule ?? []) {
-      if (!byTime.has(time)) byTime.set(time, [])
-      byTime.get(time)!.push({ med })
-    }
+/** Groups today's dose records by time. The records come from the backend; nothing is worked out from logs here. */
+export function buildSlots(doses: DoseRecord[], now = patientNow()): Slot[] {
+  const byTime = new Map<string, DoseRecord[]>()
+  for (const d of doses) {
+    if (d.date !== dayKey(now)) continue
+    if (!byTime.has(d.time)) byTime.set(d.time, [])
+    byTime.get(d.time)!.push(d)
   }
-  const slots = [...byTime.entries()]
+  return [...byTime.entries()]
     .sort(([a], [b]) => a.localeCompare(b))
-    .map(([time, doses]) => ({ time, doses, state: 'upcoming' as SlotState }))
-
-  const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
-  const used = new Set<number>()
-  // First pass: events that say which slot they were for.
-  taken.forEach((ev, idx) => {
-    if (!ev.scheduled) return
-    const dose = slots.find((s) => s.time === ev.scheduled)?.doses.find((d) => same(d.med.name, ev.med) && !d.taken)
-    if (dose) {
-      dose.taken = { who: ev.who, at: ev.at }
-      used.add(idx)
-    }
-  })
-  // Second pass: events from chat, which do not say the slot. Fill the earliest open one.
-  taken.forEach((ev, idx) => {
-    if (used.has(idx)) return
-    for (const s of slots) {
-      const dose = s.doses.find((d) => same(d.med.name, ev.med) && !d.taken)
-      if (dose) {
-        dose.taken = { who: ev.who, at: ev.at }
-        break
-      }
-    }
-  })
-
-  for (const s of slots) {
-    const due = atTime(s.time, now)
-    if (s.doses.every((d) => d.taken)) s.state = 'done'
-    else if (now.getTime() - due.getTime() > LATE_AFTER_MIN * 60000) s.state = 'late'
-    else if (due.getTime() - now.getTime() < 90 * 60000) s.state = 'due'
-    else s.state = 'upcoming'
-  }
-  return slots
+    .map(([time, list]) => {
+      const minutesLate = (now.getTime() - atTime(time, now).getTime()) / 60000
+      const state: SlotState = list.every((d) => isAnswered(d.status))
+        ? 'done'
+        : minutesLate > LATE_AFTER_MIN
+          ? 'late'
+          : minutesLate > -90
+            ? 'due'
+            : 'upcoming'
+      return { time, doses: list, state }
+    })
 }
 
 export function nextSlot(slots: Slot[]): Slot | undefined {
@@ -163,7 +124,7 @@ export function buildAttention(opts: {
   now?: Date
 }): AttentionItem[] {
   const { slots, timeline, effects, patientName } = opts
-  const now = opts.now ?? new Date()
+  const now = opts.now ?? patientNow()
   const items: AttentionItem[] = []
   const weekAgo = addDays(now, -7)
   const recent = timeline.filter((i) => parseStamp(i.timestamp) >= weekAgo)
@@ -201,7 +162,7 @@ export function buildAttention(opts: {
 
   const late = slots.filter((x) => x.state === 'late')
   if (late.length) {
-    const open = late.flatMap((s) => s.doses.filter((d) => !d.taken))
+    const open = late.flatMap((s) => s.doses.filter((d) => !isAnswered(d.status)))
     items.push({
       id: 'late-doses',
       title:
@@ -210,12 +171,12 @@ export function buildAttention(opts: {
           : t('attention.lateDoses.many', { count: open.length }),
       headline:
         open.length === 1
-          ? t('headline.lateOne', { name: firstName, med: open[0].med.name })
+          ? t('headline.lateOne', { name: firstName, med: open[0].label })
           : t('headline.late', { name: firstName, count: open.length }),
       detail: late
         .map((s) =>
           t('attention.lateDoses.detail', {
-            meds: s.doses.filter((d) => !d.taken).map((d) => d.med.name).join(', '),
+            meds: s.doses.filter((d) => !isAnswered(d.status)).map((d) => d.label).join(', '),
             time: s.time,
           }),
         )
@@ -257,9 +218,9 @@ export function buildAttention(opts: {
     })
   }
 
-  // Missed doses in the last 7 days.
+  // Doses someone said were not taken, in the last 7 days. Unanswered doses are never counted here.
   const missed = recent.filter(
-    (i): i is Extract<TimelineItem, { type: 'event' }> => i.type === 'event' && i.data.type === 'medication_missed',
+    (i): i is Extract<TimelineItem, { type: 'event' }> => i.type === 'event' && (i.data.type === 'medication_skipped' || i.data.type === 'medication_missed'),
   )
   if (missed.length >= 2) {
     const counts = new Map<string, number>()
@@ -293,7 +254,19 @@ function dayKeyLabel(stamp: string, now: Date) {
 
 // ---------- feed ----------
 
-export type FeedKind = 'symptom' | 'dose' | 'missed' | 'measurement' | 'doctor_visit' | 'safety_incident' | 'note'
+export type FeedKind =
+  | 'symptom'
+  | 'dose'
+  | 'skipped'
+  | 'not_sure'
+  | 'no_reply'
+  | 'not_asked'
+  | 'unread'
+  | 'measurement'
+  | 'doctor_visit'
+  | 'safety_incident'
+  | 'question'
+  | 'note'
 export type FeedFilter = 'all' | 'symptoms' | 'doses' | 'notes'
 
 export interface FeedEntry {
@@ -304,7 +277,7 @@ export interface FeedEntry {
   text: string
   severity?: string
   symptom?: string
-  count?: number
+  meds?: string[]
   alert?: string
 }
 
@@ -314,7 +287,15 @@ export function feedKindOf(i: TimelineItem): FeedKind {
     case 'medication_taken':
       return 'dose'
     case 'medication_missed':
-      return 'missed'
+    case 'medication_skipped':
+      return 'skipped'
+    case 'medication_not_sure':
+      return 'not_sure'
+    case 'medication_no_reply':
+      return 'no_reply'
+    case 'unread_message':
+      return 'unread'
+    case 'question':
     case 'measurement':
     case 'doctor_visit':
     case 'safety_incident':
@@ -324,11 +305,32 @@ export function feedKindOf(i: TimelineItem): FeedKind {
   }
 }
 
+const DOSE_KINDS = new Set<FeedKind>(['dose', 'skipped', 'not_sure', 'no_reply', 'not_asked'])
+
 export function inFilter(kind: FeedKind, f: FeedFilter) {
   if (f === 'all') return true
   if (f === 'symptoms') return kind === 'symptom'
-  if (f === 'doses') return kind === 'dose' || kind === 'missed'
-  return kind === 'measurement' || kind === 'doctor_visit' || kind === 'safety_incident' || kind === 'note'
+  const dose = DOSE_KINDS.has(kind)
+  return f === 'doses' ? dose : !dose && kind !== 'symptom'
+}
+
+function doseText(kind: FeedKind, meds: string[], slot: string): string {
+  if (kind === 'dose' && meds.length > 1) return t('feed.dosesTaken', { count: meds.length, slot: slot ? slotLabel(slot).toLowerCase() : '' }).replace('  ', ' ')
+  return t(`feed.${kind}` as MessageKey, { meds: meds.join(', '), time: slot })
+}
+
+/** Doses the reminder never reached, one line per time. They have no log entry, because nobody did anything. */
+export function notAskedEntries(doses: DoseRecord[], today = dayKey(patientNow())): FeedEntry[] {
+  const groups = new Map<string, FeedEntry>()
+  for (const d of doses) {
+    if (d.status !== 'not_asked' || d.date >= today) continue
+    const key = `na-${d.date}-${d.time}`
+    const g = groups.get(key) ?? { id: key, kind: 'not_asked' as const, who: '', at: parseStamp(d.due), meds: [], text: '' }
+    g.meds!.push(d.label)
+    g.text = doseText('not_asked', g.meds!, d.time)
+    groups.set(key, g)
+  }
+  return [...groups.values()]
 }
 
 /** Collapses each person's doses for one slot into a single line. */
@@ -353,29 +355,19 @@ export function buildFeed(timeline: TimelineItem[]): FeedEntry[] {
       continue
     }
     const meta = parseMeta(i.data)
-    if (kind === 'dose') {
+    if (DOSE_KINDS.has(kind)) {
       const slot = typeof meta.scheduled === 'string' ? meta.scheduled : ''
-      const key = `${dayKey(at)}|${slot || at.getHours()}|${who}`
-      const g = doseGroups.get(key)
-      if (g) {
-        g.count = (g.count ?? 1) + 1
-        if (at > g.at) g.at = at
-        g.text = t('feed.dosesTaken', {
-          count: g.count,
-          slot: slot ? slotLabel(slot).toLowerCase() : '',
-        }).replace('  ', ' ')
-        continue
+      const key = `${kind}|${meta.date ?? dayKey(at)}|${slot || at.getHours()}|${who}`
+      const med = String(meta.medication ?? i.data.description ?? '')
+      let g = doseGroups.get(key)
+      if (!g) {
+        g = { id: `d-${key}`, kind, who, at, meds: [], text: '' }
+        doseGroups.set(key, g)
+        out.push(g)
       }
-      const entry: FeedEntry = {
-        id: `d-${key}`,
-        kind,
-        who,
-        at,
-        count: 1,
-        text: t('feed.doseTaken', { med: String(meta.medication ?? '') }),
-      }
-      doseGroups.set(key, entry)
-      out.push(entry)
+      g.meds!.push(med)
+      if (at > g.at) g.at = at
+      g.text = doseText(kind, g.meds!, slot)
       continue
     }
     out.push({
@@ -383,10 +375,7 @@ export function buildFeed(timeline: TimelineItem[]): FeedEntry[] {
       kind,
       who,
       at,
-      text:
-        kind === 'missed'
-          ? t('feed.doseMissed', { med: String(meta.medication ?? i.data.description ?? '') })
-          : i.data.description || '',
+      text: i.data.description || '',
       alert: i.data.alert_level,
     })
   }
@@ -401,7 +390,7 @@ export function lastUpdate(timeline: TimelineItem[]): { at: Date; who: string } 
 }
 
 /** symptom (normalised) -> times logged in the 14 days before `now` */
-export function repeatCounts(timeline: TimelineItem[], now = new Date()): Record<string, number> {
+export function repeatCounts(timeline: TimelineItem[], now = patientNow()): Record<string, number> {
   const since = addDays(now, -14)
   const out: Record<string, number> = {}
   for (const i of timeline) {

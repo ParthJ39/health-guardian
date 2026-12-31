@@ -1,21 +1,21 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { CalendarHeart, Check, CircleAlert, Clock, Leaf } from 'lucide-react'
-import { fmt, t } from '../i18n'
-import { api } from '../lib/api'
-import { buildAttention, buildSlots, lastUpdate, nextSlot, slotLabel, type AttentionItem, type Slot } from '../lib/care'
-import { firstName, useMedications, useSession, useSideEffects, useTimeline } from '../lib/session'
-import { addDays, agoLabel, atTime, parseStamp, whenLabel } from '../lib/time'
+import { CalendarHeart, Check, CircleAlert, Clock, Ellipsis, Leaf } from 'lucide-react'
+import { fmt, t, type MessageKey } from '../i18n'
+import { api, type DoseAnswer, type DoseRecord } from '../lib/api'
+import { buildAttention, buildSlots, isAnswered, lastUpdate, nextSlot, slotLabel, type AttentionItem, type Slot } from '../lib/care'
+import { firstName, useDoses, useMedications, useSession, useSideEffects, useTimeline } from '../lib/session'
+import { addDays, agoLabel, isSameDay, parseStamp, patientNow, whenLabel } from '../lib/time'
 import { CareFeed } from '../components/Feed'
 import { WhyChip } from '../components/Why'
-import { Avatar, ErrorNotice, Skeleton } from '../components/ui'
+import { Avatar, Dialog, ErrorNotice, Skeleton } from '../components/ui'
 
 /** The current time, refreshed every minute so late doses appear on their own. */
 function useNow() {
-  const [now, setNow] = useState(() => new Date())
+  const [now, setNow] = useState(patientNow)
   useEffect(() => {
-    const id = setInterval(() => setNow(new Date()), 60_000)
+    const id = setInterval(() => setNow(patientNow()), 60_000)
     return () => clearInterval(id)
   }, [])
   return now
@@ -25,11 +25,12 @@ export function Today() {
   const { patient, patientId, loggingAs } = useSession()
   const meds = useMedications(patientId)
   const timeline = useTimeline(patientId, 30)
+  const doses = useDoses(patientId)
   const effects = useSideEffects(meds.data)
   const now = useNow()
   const [showAll, setShowAll] = useState(false)
 
-  const slots = useMemo(() => buildSlots(meds.data ?? [], timeline.data ?? [], now), [meds.data, timeline.data, now])
+  const slots = useMemo(() => buildSlots(doses.data ?? [], now), [doses.data, now])
   const attention = useMemo(
     () => buildAttention({ slots, timeline: timeline.data ?? [], effects, patientName: patient?.name ?? '', now }),
     [slots, timeline.data, effects, patient?.name, now],
@@ -41,10 +42,10 @@ export function Today() {
   }, [timeline.data, now])
   const next = nextSlot(slots)
   const last = lastUpdate(timeline.data ?? [])
-  const loggedToday = last && last.at.toDateString() === now.toDateString()
+  const loggedToday = last && isSameDay(last.at, now)
   const visit = (timeline.data ?? []).find((i) => i.type === 'event' && i.data.type === 'doctor_visit')
 
-  const loading = meds.isLoading || timeline.isLoading
+  const loading = meds.isLoading || timeline.isLoading || doses.isLoading
   const first = firstName(patient)
   const title = loading
     ? ''
@@ -83,12 +84,13 @@ export function Today() {
           </div>
         </header>
 
-        {(meds.error || timeline.error) && (
+        {(meds.error || timeline.error || doses.error) && (
           <ErrorNotice
-            error={meds.error || timeline.error}
+            error={meds.error || timeline.error || doses.error}
             onRetry={() => {
               void meds.refetch()
               void timeline.refetch()
+              void doses.refetch()
             }}
           />
         )}
@@ -204,22 +206,26 @@ function SlotCard({ slot, isNext, patientId, loggingAs }: { slot: Slot; isNext: 
   const qc = useQueryClient()
   const [failed, setFailed] = useState(false)
   const [pending, setPending] = useState<Set<string>>(new Set())
-  const mark = useMutation({
-    mutationFn: async (names: string[]) => {
-      setPending((p) => new Set([...p, ...names]))
-      await Promise.all(names.map((n) => api.markTaken(patientId, n, slot.time, loggingAs)))
+  const [choosing, setChoosing] = useState<DoseRecord | null>(null)
+  const answer = useMutation({
+    mutationFn: async ({ ids, status }: { ids: string[]; status: DoseAnswer }) => {
+      setPending(new Set(ids))
+      await Promise.all(ids.map((id) => api.answerDose(patientId, id, status, loggingAs)))
     },
     onSuccess: () => setFailed(false),
     onError: () => setFailed(true),
     onSettled: async () => {
-      await qc.invalidateQueries({ queryKey: ['timeline', patientId] })
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ['doses', patientId] }),
+        qc.invalidateQueries({ queryKey: ['timeline', patientId] }),
+      ])
       setPending(new Set())
     },
   })
-  const open = slot.doses.filter((d) => !d.taken)
+  const open = slot.doses.filter((d) => !isAnswered(d.status))
   const state = slot.state
+  const allTaken = slot.doses.every((d) => d.status === 'taken')
   const cls = `slot${isNext && state !== 'done' ? ' slot--next' : ''}${state === 'late' ? ' slot--late' : ''}${state === 'done' ? ' slot--done' : ''}`
-  const due = atTime(slot.time)
 
   return (
     <article className={cls} id={`slot-${slot.time.replace(':', '')}`} aria-labelledby={`slot-h-${slot.time}`}>
@@ -232,12 +238,12 @@ function SlotCard({ slot, isNext, patientId, loggingAs }: { slot: Slot; isNext: 
           {state === 'done' ? (
             <span className="chip chip--care">
               <Check size={14} aria-hidden="true" />
-              {t('today.slot.done')}
+              {t(allTaken ? 'today.slot.done' : 'today.slot.answered')}
             </span>
           ) : state === 'late' ? (
             <span className="chip chip--attention">
               <Clock size={14} aria-hidden="true" />
-              {t('today.slot.late', { time: fmt.time(due) })}
+              {t('today.slot.late', { time: slot.time })}
             </span>
           ) : isNext ? (
             <span className="slot-badge">{t('today.next')}</span>
@@ -245,32 +251,47 @@ function SlotCard({ slot, isNext, patientId, loggingAs }: { slot: Slot; isNext: 
         </span>
       </div>
       {slot.doses.map((d) => {
-        const busy = pending.has(d.med.name)
-        const checked = !!d.taken || busy
+        const busy = pending.has(d.id)
+        const answered = isAnswered(d.status)
+        const checked = d.status === 'taken' || (busy && !answered)
         return (
-          <div className="dose" key={d.med.name}>
+          <div className="dose" key={d.id}>
             <button
               className="check"
               role="checkbox"
               aria-checked={checked}
-              aria-label={`${d.med.name} ${d.med.dosage ?? ''}, ${slot.time}`}
-              disabled={!!d.taken || busy || mark.isPending}
-              onClick={() => mark.mutate([d.med.name])}
+              aria-label={`${d.label} ${d.dosage ?? ''}, ${slot.time}`}
+              disabled={answered || busy || answer.isPending}
+              onClick={() => answer.mutate({ ids: [d.id], status: 'taken' })}
             >
               <span>{checked && <Check size={18} strokeWidth={3} aria-hidden="true" />}</span>
             </button>
             <span className="dose-name">
-              {d.med.name}
-              {d.med.dosage && <small>{d.med.dosage}</small>}
+              {d.label}
+              {d.dosage && <small>{d.dosage}</small>}
             </span>
-            {d.taken ? (
-              <span className="dose-who">
-                <Avatar name={d.taken.who} size="sm" />
-                {t('today.slot.savedBy', { who: d.taken.who || t('feed.unknown'), time: fmt.time(d.taken.at) })}
-              </span>
-            ) : (
-              <span className="dose-who">{t('today.slot.due', { time: slot.time })}</span>
-            )}
+            <span className="dose-who">
+              {answered ? (
+                <>
+                  <Avatar name={d.by ?? ''} size="sm" />
+                  {d.status !== 'taken' && <b>{t(`dose.${d.status}` as MessageKey)}</b>}
+                  {t('today.slot.savedBy', { who: d.by || t('feed.unknown'), time: d.answered_at ? fmt.time(parseStamp(d.answered_at)) : '' })}
+                </>
+              ) : d.status === 'waiting' ? (
+                t('today.slot.due', { time: slot.time })
+              ) : (
+                t(`dose.${d.status}` as MessageKey)
+              )}
+              <button
+                className="btn btn--ghost btn--icon btn--small"
+                aria-label={t('dose.more', { med: d.label })}
+                aria-haspopup="dialog"
+                onClick={() => setChoosing(d)}
+                disabled={answer.isPending}
+              >
+                <Ellipsis size={18} aria-hidden="true" />
+              </button>
+            </span>
           </div>
         )
       })}
@@ -283,13 +304,34 @@ function SlotCard({ slot, isNext, patientId, loggingAs }: { slot: Slot; isNext: 
         <div className="slot-foot">
           <button
             className={`btn ${state === 'late' ? 'btn--attention' : 'btn--care'}`}
-            onClick={() => mark.mutate(open.map((d) => d.med.name))}
-            disabled={mark.isPending}
+            onClick={() => answer.mutate({ ids: open.map((d) => d.id), status: 'taken' })}
+            disabled={answer.isPending}
           >
             <Check size={18} aria-hidden="true" />
             {t('today.slot.markAll', { count: open.length })}
           </button>
         </div>
+      )}
+      {choosing && (
+        <Dialog title={t('dose.choose', { med: choosing.label, time: choosing.time })} onClose={() => setChoosing(null)}>
+          <p className="muted">{t('dose.choose.hint')}</p>
+          <div className="answer-list">
+            {(['taken', 'skipped', 'not_sure', 'waiting'] as const)
+              .filter((s) => s !== choosing.status && (s !== 'waiting' || isAnswered(choosing.status)))
+              .map((s) => (
+                <button
+                  key={s}
+                  className="btn"
+                  onClick={() => {
+                    answer.mutate({ ids: [choosing.id], status: s })
+                    setChoosing(null)
+                  }}
+                >
+                  {t(`dose.set.${s}` as MessageKey)}
+                </button>
+              ))}
+          </div>
+        </Dialog>
       )}
     </article>
   )
@@ -298,17 +340,22 @@ function SlotCard({ slot, isNext, patientId, loggingAs }: { slot: Slot; isNext: 
 function DoneSlots({ slots, patientId, loggingAs }: { slots: Slot[]; patientId: string; loggingAs: string }) {
   const [open, setOpen] = useState(false)
   const doses = slots.flatMap((s) => s.doses)
-  const people = [...new Set(doses.map((d) => d.taken?.who ?? ''))]
-  const lastAt = doses.reduce<Date | undefined>((a, d) => (d.taken && (!a || d.taken.at > a) ? d.taken.at : a), undefined)
+  const taken = doses.filter((d) => d.status === 'taken').length
+  const people = [...new Set(doses.map((d) => d.by ?? ''))]
+  const lastAt = doses.map((d) => d.answered_at ?? '').sort().at(-1)
   return (
     <>
       <div className="slot slot--done slot-summary">
         <span className="dose-who">
           <Check size={18} aria-hidden="true" color="var(--care)" />
           <span>
-            {t('today.slot.summary', { times: slots.map((s) => s.time).join(', '), count: doses.length })}{' '}
+            {t(taken === doses.length ? 'today.slot.summary' : 'today.slot.summaryMixed', {
+              times: slots.map((s) => s.time).join(', '),
+              count: taken,
+              other: doses.length - taken,
+            })}{' '}
             {t('today.slot.summaryBy', { who: people.filter(Boolean).join(', ') || t('feed.unknown') })}
-            {lastAt && ` · ${fmt.time(lastAt)}`}
+            {lastAt && ` · ${fmt.time(parseStamp(lastAt))}`}
           </span>
           <span className="inline-who">
             {people.map((w) => (

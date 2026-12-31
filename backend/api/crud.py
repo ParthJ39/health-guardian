@@ -5,7 +5,7 @@ CRUD endpoints for patient data (medications, conditions).
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from typing import Optional, List
-from datetime import datetime
+from datetime import datetime, timezone
 
 router = APIRouter()
 
@@ -42,7 +42,7 @@ class ConditionCreate(BaseModel):
 # ==================== MEDICATION ENDPOINTS ====================
 
 @router.post("/patient/{patient_id}/medications")
-async def add_medication(patient_id: str, medication: MedicationCreate):
+def add_medication(patient_id: str, medication: MedicationCreate):
     """Add a new medication for a patient.
     
     Args:
@@ -61,7 +61,7 @@ async def add_medication(patient_id: str, medication: MedicationCreate):
         "dosage": medication.dosage,
         "frequency": medication.frequency,
         "purpose": medication.purpose,
-        "start_date": medication.start_date or datetime.now().isoformat(),
+        "start_date": medication.start_date or datetime.now(timezone.utc).isoformat(),
         "generic_name": medication.generic_name,
         "route": medication.route,
         "time_schedule": medication.time_schedule,
@@ -78,12 +78,12 @@ async def add_medication(patient_id: str, medication: MedicationCreate):
 
 
 @router.put("/patient/{patient_id}/medications/{medication_name}")
-async def update_medication(patient_id: str, medication_name: str, updates: MedicationUpdate):
+def update_medication(patient_id: str, medication_name: str, updates: MedicationUpdate):
     """Update an existing medication."""
     from backend.services.neo4j_service import get_neo4j_service
     neo4j_service = get_neo4j_service()
     
-    update_data = {k: v for k, v in updates.dict().items() if v is not None}
+    update_data = {k: v for k, v in updates.model_dump().items() if v is not None}
     
     if not update_data:
         raise HTTPException(status_code=400, detail="No fields to update")
@@ -97,7 +97,7 @@ async def update_medication(patient_id: str, medication_name: str, updates: Medi
 
 
 @router.delete("/patient/{patient_id}/medications/{medication_name}")
-async def delete_medication(patient_id: str, medication_name: str):
+def delete_medication(patient_id: str, medication_name: str):
     """Delete a medication (marks as inactive)."""
     from backend.services.neo4j_service import get_neo4j_service
     neo4j_service = get_neo4j_service()
@@ -113,14 +113,14 @@ async def delete_medication(patient_id: str, medication_name: str):
 # ==================== CONDITION ENDPOINTS ====================
 
 @router.post("/patient/{patient_id}/conditions")
-async def add_condition(patient_id: str, condition: ConditionCreate):
+def add_condition(patient_id: str, condition: ConditionCreate):
     """Add a new medical condition for a patient."""
     from backend.services.neo4j_service import get_neo4j_service
     neo4j_service = get_neo4j_service()
     
     cond_data = {
         "name": condition.name,
-        "diagnosed_date": condition.diagnosed_date or datetime.now().isoformat(),
+        "diagnosed_date": condition.diagnosed_date or datetime.now(timezone.utc).isoformat(),
         "severity": condition.severity,
         "status": condition.status
     }
@@ -134,7 +134,7 @@ async def add_condition(patient_id: str, condition: ConditionCreate):
 
 
 @router.delete("/patient/{patient_id}/conditions/{condition_name}")
-async def delete_condition(patient_id: str, condition_name: str):
+def delete_condition(patient_id: str, condition_name: str):
     """Delete a medical condition."""
     from backend.services.neo4j_service import get_neo4j_service
     neo4j_service = get_neo4j_service()
@@ -145,73 +145,3 @@ async def delete_condition(patient_id: str, condition_name: str):
         return {"status": "success", "message": f"Condition '{condition_name}' removed"}
     else:
         raise HTTPException(status_code=404, detail="Condition not found")
-
-
-# ==================== MEDICATION ADHERENCE ====================
-
-@router.post("/patient/{patient_id}/medications/{medication_name}/taken")
-async def log_medication_taken(patient_id: str, medication_name: str, scheduled: Optional[str] = None, logged_by: Optional[str] = None):
-    """Log that a medication was taken.
-    
-    Creates a MedicationTaken event in Neo4j for adherence tracking.
-    """
-    from backend.services.neo4j_service import get_neo4j_service
-    import json
-    neo4j_service = get_neo4j_service()
-    
-    event_data = {
-        "type": "medication_taken",
-        "description": f"Took {medication_name}",
-        "alert_level": "low",
-        "logged_by": logged_by or "",
-        "metadata": json.dumps({
-            "medication": medication_name,
-            "scheduled": scheduled
-        })
-    }
-    
-    result = neo4j_service.log_event(patient_id, event_data)
-    
-    if result:
-        return {"status": "success", "message": f"Logged {medication_name} as taken"}
-    else:
-        raise HTTPException(status_code=500, detail="Failed to log medication")
-
-
-@router.get("/patient/{patient_id}/medications/adherence/today")
-async def get_todays_adherence(patient_id: str):
-    """Get list of medications taken today.
-    
-    Returns list of medication names that were logged as taken today.
-    """
-    from backend.services.neo4j_service import get_neo4j_service
-    from datetime import datetime
-    import json
-    
-    neo4j_service = get_neo4j_service()
-    
-    # Get today's date in ISO format
-    today_start = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
-    
-    # Query for today's medication_taken events
-    query = """
-    MATCH (p:Patient {id: $patient_id})-[:HAS_EVENT]->(e:Event {type: 'medication_taken'})
-    WHERE e.timestamp >= datetime($today_start)
-    RETURN e.metadata as metadata, e.timestamp as timestamp
-    """
-    
-    with neo4j_service.driver.session() as session:
-        result = session.run(query, patient_id=patient_id, today_start=today_start)
-        taken_meds = []
-        
-        for record in result:
-            metadata_str = record['metadata']
-            try:
-                metadata = json.loads(metadata_str)
-                med_name = metadata.get('medication')
-                if med_name and med_name not in taken_meds:
-                    taken_meds.append(med_name)
-            except:
-                pass
-        
-        return {"status": "success", "medications_taken_today": taken_meds}

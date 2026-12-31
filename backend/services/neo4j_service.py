@@ -9,6 +9,7 @@ import json
 import logging
 from datetime import datetime, timedelta, timezone
 from backend.config import get_settings
+from backend.core.clock import zone
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
@@ -30,7 +31,7 @@ def serialize_neo4j_types(obj):
     from neo4j.time import DateTime
     
     if isinstance(obj, DateTime):
-        return obj.iso_format()
+        return obj.iso_format().split('[')[0]  # keep the offset, drop the zone name
     elif isinstance(obj, dict):
         return {k: serialize_neo4j_types(v) for k, v in obj.items()}
     elif isinstance(obj, list):
@@ -99,8 +100,8 @@ class Neo4jService:
         """
         query = """
         MATCH (p:Patient {id: $patient_id})
-        OPTIONAL MATCH (p)-[:HAS_CONDITION]->(c:Condition)
-        RETURN p, collect(c) as conditions
+        OPTIONAL MATCH (p)-[r:HAS_CONDITION]->(c:Condition)
+        RETURN p, collect(CASE WHEN c IS NULL THEN NULL ELSE {c: properties(c), r: properties(r)} END) as conditions
         """
         
         with self.driver.session() as session:
@@ -111,7 +112,7 @@ class Neo4jService:
                 return None
             
             patient = dict(record['p'])
-            patient['conditions'] = [dict(c) for c in record['conditions'] if c]
+            patient['conditions'] = [{**c['c'], **c['r']} for c in record['conditions'] if c]
             
             # Serialize Neo4j types
             patient = serialize_neo4j_types(patient)
@@ -135,10 +136,12 @@ class Neo4jService:
             gender: $gender,
             created_at: datetime(),
             emergency_contact: coalesce($emergency_contact, ""),
-            care_circle: $care_circle
+            care_circle: $care_circle,
+            timezone: $timezone
         })
         RETURN p
         """
+        patient_data = {**patient_data, "timezone": patient_data.get("timezone") or settings.default_timezone}
         
         with self.driver.session() as session:
             result = session.run(query, **patient_data)
@@ -175,46 +178,6 @@ class Neo4jService:
             medications = serialize_neo4j_types(medications)
             
             return medications
-    
-    def add_medication(self, patient_id: str, medication_data: Dict[str, Any]) -> Dict[str, Any]:
-        """Add medication to patient's regimen.
-        
-        Args:
-            patient_id: Patient identifier
-            medication_data: Medication information
-            
-        Returns:
-            Created medication data
-        """
-        query = """
-        MATCH (p:Patient {id: $patient_id})
-        CREATE (m:Medication {
-            name: $name,
-            generic_name: $generic_name,
-            dosage: $dosage,
-            frequency: $frequency,
-            route: $route,
-            purpose: $purpose
-        })
-        CREATE (p)-[r:TAKES {
-            start_date: datetime($start_date),
-            time_schedule: $time_schedule,
-            prescribing_doctor: $prescribing_doctor
-        }]->(m)
-        RETURN m, r
-        """
-        
-        with self.driver.session() as session:
-            result = session.run(
-                query,
-                patient_id=patient_id,
-                **medication_data
-            )
-            record = result.single()
-            med = dict(record['m'])
-            rel = dict(record['r'])
-            med.update(rel)
-            return med
     
     def get_side_effects(self, medication_name: str) -> List[str]:
         """Query known side effects for a medication.
@@ -311,7 +274,7 @@ class Neo4jService:
             result = session.run(
                 query,
                 patient_id=patient_id,
-                timestamp=symptom_data.pop('timestamp', None) or datetime.now().isoformat(),
+                timestamp=symptom_data.pop('timestamp', None) or datetime.now(zone(settings.default_timezone)).isoformat(),
                 **symptom_data
             )
             symptom_result = dict(result.single()['s'])
@@ -337,6 +300,14 @@ class Neo4jService:
         Returns:
             List of symptoms
         """
+        # A bare date means the whole day, so a report ending today includes today.
+        def edge(day, extra):
+            if day and len(day) == 10:
+                start = datetime.fromisoformat(day).replace(tzinfo=zone(settings.default_timezone))
+                return (start + timedelta(days=extra)).isoformat()
+            return day
+        start_date, end_date = edge(start_date, 0), edge(end_date, 1)
+
         query = """
         MATCH (p:Patient {id: $patient_id})-[:EXPERIENCED]->(s:Symptom)
         """
@@ -344,7 +315,7 @@ class Neo4jService:
         if start_date:
             query += " WHERE s.timestamp >= datetime($start_date)"
         if end_date:
-            query += " AND s.timestamp <= datetime($end_date)" if start_date else " WHERE s.timestamp <= datetime($end_date)"
+            query += " AND s.timestamp < datetime($end_date)" if start_date else " WHERE s.timestamp < datetime($end_date)"
         
         query += " RETURN s ORDER BY s.timestamp DESC"
         
@@ -395,7 +366,7 @@ class Neo4jService:
                 event_type=event_data.get('type') or event_data.get('event_type'),
                 logged_by=event_data.get('logged_by') or '',
                 description=event_data.get('description'),
-                timestamp=event_data.get('timestamp') or datetime.now().isoformat(),
+                timestamp=event_data.get('timestamp') or datetime.now(zone(settings.default_timezone)).isoformat(),
                 alert_level=event_data.get('alert_level', 'low'),
                 metadata=event_data['metadata'] if isinstance(event_data.get('metadata'), str) else json.dumps(event_data.get('metadata') or {})
             )
@@ -421,78 +392,23 @@ class Neo4jService:
             Timeline of all patient activities
         """
         query = """
-        MATCH (p:Patient {id: $patient_id})
-        OPTIONAL MATCH (p)-[:EXPERIENCED]->(s:Symptom)
-        OPTIONAL MATCH (p)-[:HAS_EVENT]->(e:Event)
-        RETURN 
-            collect(DISTINCT {type: 'symptom', data: s, timestamp: s.timestamp}) +
-            collect(DISTINCT {type: 'event', data: e, timestamp: e.timestamp}) as timeline
+        MATCH (:Patient {id: $patient_id})-[:EXPERIENCED|HAS_EVENT]->(n)
+        WHERE n.timestamp >= datetime($since)
+        RETURN toLower(labels(n)[0]) AS type, n.timestamp AS timestamp, properties(n) AS data
+        ORDER BY n.timestamp DESC
         """
-        
+        since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
         with self.driver.session() as session:
-            result = session.run(query, patient_id=patient_id)
-            record = result.single()
-            
-            if record:
-                timeline = []
-                cutoff_date = datetime.now(timezone.utc) - timedelta(days=days)
-                
-                for item in record['timeline']:
-                    if item['data']:
-                        # Parse timestamp
-                        ts_str = item.get('timestamp')
-                        try:
-                            if ts_str:
-                                # Handle Neo4j DateTime object or string with nanoseconds
-                                ts_string = str(ts_str).replace('Z', '+00:00')
-                                # Fix nanoseconds (python only supports 6 digits for microseconds)
-                                if '.' in ts_string:
-                                    main_part, frac_part = ts_string.split('.')
-                                    # Split fraction from timezone if present
-                                    if '+' in frac_part:
-                                        frac, tz = frac_part.split('+')
-                                        tz = '+' + tz
-                                    elif '-' in frac_part and len(frac_part.split('-')) > 1:
-                                        # This is tricky with negative timezone, assume +00:00 for now if complex
-                                        parts = frac_part.split('-')
-                                        frac = parts[0]
-                                        tz = '-' + '-'.join(parts[1:])
-                                    else:
-                                        frac = frac_part
-                                        tz = ''
-                                        
-                                    # Truncate to 6 digits
-                                    frac = frac[:6]
-                                    ts_string = f"{main_part}.{frac}{tz}"
-                                    
-                                item_date = datetime.fromisoformat(ts_string)
-                                
-                                # Filter
-                                if item_date >= cutoff_date:
-                                    # Serialize each item completely
-                                    serialized_item = {
-                                        'type': item['type'],
-                                        'timestamp': str(ts_str),
-                                        'data': dict(item['data']) if item['data'] else {}
-                                    }
-                                    timeline.append(serialized_item)
-                        except Exception as e:
-                            # Log parsing error but verify other items
-                            print(f"Error parsing timestamp {ts_str}: {e}")
-                            continue
-                
-                # Sort by timestamp (use .get() to handle missing timestamps)
-                timeline.sort(key=lambda x: x.get('timestamp', ''), reverse=True)
-                
-                # Serialize ALL Neo4j types recursively
-                timeline = serialize_neo4j_types(timeline)
-                
-                return timeline
-            return []
-    
+            return [serialize_neo4j_types(r.data()) for r in session.run(query, patient_id=patient_id, since=since)]
+
     # ==================== CRUD OPERATIONS ====================
     
-    def add_medication(self, patient_id: str, med_data: Dict[str, Any]) -> Dict[str, Any]:
+    # What belongs to this patient's use of a medicine. It lives on TAKES, never on the shared medicine.
+    TAKES_FIELDS = ("dosage", "frequency", "purpose", "time_schedule", "prescribing_doctor", "active", "brand", "ingredient",
+                    "strength", "list_code", "repeat", "weekdays", "end_date", "food", "confirm", "confirm_note", "pending",
+                    "effective_from", "added_by")
+
+    def add_medication(self, patient_id: str, med_data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         """Add a medication to a patient's regimen.
 
         The Medication node is shared reference data (merged by name); the
@@ -501,101 +417,59 @@ class Neo4jService:
         query = """
         MATCH (p:Patient {id: $patient_id})
         MERGE (m:Medication {name: $name})
-        ON CREATE SET m.generic_name = $generic_name, m.route = $route,
-                      m.purpose = $purpose, m.dosage = $dosage, m.frequency = $frequency
+        ON CREATE SET m.generic_name = $generic_name, m.route = $route
         MERGE (p)-[r:TAKES]->(m)
-        SET r.start_date = datetime($start_date), r.active = true,
-            r.dosage = $dosage, r.frequency = $frequency, r.purpose = $purpose,
-            r.time_schedule = $time_schedule, r.prescribing_doctor = $prescribing_doctor
+        SET r = $takes, r.start_date = datetime($start_date)
         RETURN m, r
         """
-        params = {
-            "generic_name": med_data.get("generic_name") or med_data["name"],
-            "route": med_data.get("route") or "oral",
-            "time_schedule": med_data.get("time_schedule") or [],
-            "prescribing_doctor": med_data.get("prescribing_doctor") or "",
-            **{k: med_data.get(k) for k in ("name", "dosage", "frequency", "purpose", "start_date")},
-        }
+        now = datetime.now(timezone.utc)
+        takes = {k: med_data[k] for k in self.TAKES_FIELDS if med_data.get(k) is not None}
+        takes = {"active": True, "time_schedule": [], "effective_from": now.replace(microsecond=0).isoformat(), **takes}
         with self.driver.session() as session:
-            record = session.run(query, patient_id=patient_id, **params).single()
-            if record:
-                med = dict(record['m'])
-                med.update(dict(record['r']))
-                return serialize_neo4j_types(med)
-            return None
-    
-    def update_medication(self, patient_id: str, med_name: str, updates: Dict[str, Any]) -> Dict[str, Any]:
-        """Update an existing medication."""
-        set_clauses = [f"m.{key} = ${key}" for key in updates.keys() if key != 'active']
-        
-        query = f"""
-        MATCH (p:Patient {{id: $patient_id}})-[r:TAKES]->(m:Medication {{name: $med_name}})
-        SET {', '.join(set_clauses) if set_clauses else ''}
-        """ + (", r.active = $active" if 'active' in updates else "") + """
-        RETURN m, r
-        """
-        
+            record = session.run(
+                query, patient_id=patient_id, name=med_data["name"], takes=takes,
+                generic_name=med_data.get("generic_name") or med_data.get("ingredient") or med_data["name"],
+                route=med_data.get("route") or "oral", start_date=med_data.get("start_date") or now.isoformat(),
+            ).single()
+            return serialize_neo4j_types({**dict(record["m"]), **dict(record["r"])}) if record else None
+
+    def update_medication(self, patient_id: str, med_name: str, updates: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """Change how this patient takes a medicine. Other patients on the same medicine are not affected."""
+        changes = {k: v for k, v in updates.items() if k in self.TAKES_FIELDS}
         with self.driver.session() as session:
-            result = session.run(query, patient_id=patient_id, med_name=med_name, **updates)
-            record = result.single()
-            
-            if record:
-                med = dict(record['m'])
-                rel = dict(record['r'])
-                med.update(rel)
-                return serialize_neo4j_types(med)
-            return None
-    
+            record = session.run("""
+                MATCH (:Patient {id: $patient_id})-[r:TAKES]->(m:Medication {name: $name})
+                SET r += $changes RETURN m, r
+            """, patient_id=patient_id, name=med_name, changes=changes).single()
+            return serialize_neo4j_types({**dict(record["m"]), **dict(record["r"])}) if record else None
+
     def delete_medication(self, patient_id: str, med_name: str) -> bool:
-        """Delete a medication."""
-        query = """
-        MATCH (p:Patient {id: $patient_id})-[r:TAKES]->(m:Medication {name: $med_name})
-        DELETE r
-        WITH m
-        WHERE NOT (m)--()
-        DELETE m
-        RETURN count(m) as deleted
-        """
-        
+        """Stop tracking a medicine for this patient. The shared medicine and past doses stay."""
         with self.driver.session() as session:
-            result = session.run(query, patient_id=patient_id, med_name=med_name)
-            record = result.single()
-            return record is not None
-    
-    def add_condition(self, patient_id: str, cond_data: Dict[str, Any]) -> Dict[str, Any]:
-        """Add a new medical condition."""
-        query = """
-        MATCH (p:Patient {id: $patient_id})
-        CREATE (c:Condition {
-            name: $name,
-            diagnosed_date: datetime($diagnosed_date),
-            severity: $severity,
-            status: $status
-        })
-        CREATE (p)-[r:HAS_CONDITION {since: datetime($diagnosed_date)}]->(c)
-        RETURN c
-        """
-        
+            return session.run("""
+                MATCH (:Patient {id: $patient_id})-[r:TAKES]->(:Medication {name: $name})
+                DELETE r RETURN count(*) AS n
+            """, patient_id=patient_id, name=med_name).single()["n"] > 0
+
+    def add_condition(self, patient_id: str, cond_data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """Link a condition to a patient. The Condition node is shared; date and severity are the patient's own."""
         with self.driver.session() as session:
-            result = session.run(query, patient_id=patient_id, **cond_data)
-            record = result.single()
-            
-            if record:
-                return serialize_neo4j_types(dict(record['c']))
-            return None
-    
+            record = session.run("""
+                MATCH (p:Patient {id: $patient_id})
+                MERGE (c:Condition {name: $name})
+                MERGE (p)-[r:HAS_CONDITION]->(c)
+                SET r.diagnosed_date = datetime($diagnosed_date), r.severity = $severity, r.status = $status
+                RETURN c, r
+            """, patient_id=patient_id, **cond_data).single()
+            return serialize_neo4j_types({**dict(record["c"]), **dict(record["r"])}) if record else None
+
     def delete_condition(self, patient_id: str, cond_name: str) -> bool:
-        """Delete a medical condition."""
-        query = """
-        MATCH (p:Patient {id: $patient_id})-[r:HAS_CONDITION]->(c:Condition {name: $cond_name})
-        DELETE r, c
-        RETURN count(c) as deleted
-        """
-        
+        """Remove a condition from this patient only."""
         with self.driver.session() as session:
-            result = session.run(query, patient_id=patient_id, cond_name=cond_name)
-            record = result.single()
-            return record is not None
+            return session.run("""
+                MATCH (:Patient {id: $patient_id})-[r:HAS_CONDITION]->(:Condition {name: $name})
+                DELETE r RETURN count(*) AS n
+            """, patient_id=patient_id, name=cond_name).single()["n"] > 0
 
 
 # Global service instance

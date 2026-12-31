@@ -7,17 +7,23 @@ so "Mark Taken" can be tried.
 
 Stories to demo:
 - PAT001 (Robert): dizziness gets more frequent in the last 10 days.
-- ALZ001 (Meera): evening confusion/agitation, and evening doses often missed.
+- ALZ001 (Meera): evening confusion/agitation, and evening doses often skipped.
 """
 
 import json
 import random
+import sys
 from datetime import datetime, time, timedelta
+from pathlib import Path
+
+sys.path.append(str(Path(__file__).parent.parent))
+from backend.core.clock import local_moment, to_utc_text, zone  # noqa: E402
+from backend.core.doses import SKIPPED, TAKEN, dose_id  # noqa: E402
 
 DAYS = 30
 
-# Chance a dose is missed, by hour of the scheduled time
-MISS_RATE = {
+# Chance a dose is skipped, by hour of the scheduled time
+SKIP_RATE = {
     "PAT001": lambda hour: 0.04,
     "ALZ001": lambda hour: 0.25 if hour >= 18 else 0.06,
 }
@@ -55,14 +61,15 @@ MILESTONES = {
 
 
 def build_activity(patient, now=None):
-    """Return (symptoms, events) as lists of property dicts."""
-    now = now or datetime.now()
+    """Return (symptoms, events, doses) as lists of property dicts."""
+    tz = patient.get("timezone") or "Asia/Kolkata"
+    now = now or datetime.now(zone(tz))
     pid = patient["id"]
     rng = random.Random(pid)
-    symptoms, events = [], []
+    symptoms, events, doses = [], [], []
 
     def at(ago, hour, minute):
-        return datetime.combine(now.date() - timedelta(days=ago), time(hour, minute))
+        return datetime.combine(now.date() - timedelta(days=ago), time(hour, minute), tzinfo=zone(tz))
 
     circle = patient.get("care_circle") or [""]
     # The first person in the care circle is with the patient and logs most things.
@@ -70,25 +77,33 @@ def build_activity(patient, now=None):
         return circle[0] if rng.random() < 0.8 else rng.choice(circle)
 
     def event(when, kind, description, level="low", **metadata):
-        events.append({"type": kind, "description": description, "timestamp": when.isoformat(),
-                       "alert_level": level, "metadata": json.dumps(metadata), "logged_by": who()})
+        by = who()
+        events.append({"id": f"seed:{pid}:{len(events)}", "type": kind, "description": description, "timestamp": when.isoformat(),
+                       "alert_level": level, "metadata": json.dumps(metadata), "logged_by": by})
+        return events[-1]
 
     for ago in range(DAYS, 0, -1):
         for med in patient["medications"]:
             for slot in med.get("time_schedule", []):
                 hour, minute = map(int, slot.split(":"))
                 name = med["name"]
-                if rng.random() < MISS_RATE[pid](hour):
-                    event(at(ago, hour, minute), "medication_missed", f"Missed {name} ({slot})", "medium",
-                          medication=name, scheduled=slot)
-                else:
-                    late = rng.choice([0, 0, 5, 10, 20, 45])
-                    event(at(ago, hour, minute) + timedelta(minutes=late), "medication_taken", f"Took {name}",
-                          medication=name, scheduled=slot, on_time=late <= 30)
+                skipped = rng.random() < SKIP_RATE[pid](hour)
+                delay = 0 if skipped else rng.choice([0, 0, 5, 10, 20, 45])
+                when = at(ago, hour, minute) + timedelta(minutes=delay)
+                day, status = (now.date() - timedelta(days=ago)).isoformat(), SKIPPED if skipped else TAKEN
+                entry = event(when, "medication_skipped" if skipped else "medication_taken",
+                              f"{'Skipped' if skipped else 'Took'} {name}", medication=name, scheduled=slot, date=day, status=status)
+                record = dose_id(pid, name, day, slot)
+                entry.update(id=f"dose:{record}", dose_id=record)
+                doses.append({
+                    "id": record, "patient_id": pid, "medicine": name, "label": name, "dosage": med.get("dosage", ""), "date": day,
+                    "time": slot, "due": to_utc_text(local_moment(day, slot, tz)), "status": status, "by": entry["logged_by"],
+                    "answered_at": to_utc_text(when), "asks": 0, "laters": 0, "next_at": "", "history": "[]", "channel": "web"})
 
         for name, severities, (start, end), description, medication, chance in SYMPTOMS[pid]:
             if rng.random() < chance(ago):
                 symptoms.append({
+                    "id": f"seed:{pid}:s{len(symptoms)}",
                     "name": name, "severity": rng.choice(severities), "description": description,
                     "timestamp": at(ago, rng.randint(start, end), rng.randrange(0, 60, 5)).isoformat(),
                     "duration": rng.choice(["30 minutes", "1 hour", "2 hours"]),
@@ -102,17 +117,17 @@ def build_activity(patient, now=None):
 
     for ago, hour, kind, level, description in MILESTONES[pid]:
         event(at(ago, hour, 0), kind, description, level)
-    return symptoms, events
+    return symptoms, events, doses
 
 
 def load_recent_activity(session, patient):
     """Write the generated activity for one patient to Neo4j."""
-    symptoms, events = build_activity(patient)
+    symptoms, events, doses = build_activity(patient)
     session.run("""
         MATCH (p:Patient {id: $id})
         UNWIND $rows AS row
         CREATE (p)-[:EXPERIENCED {date: datetime(row.timestamp), severity: row.severity}]->(s:Symptom {
-            name: row.name, severity: row.severity, timestamp: datetime(row.timestamp),
+            id: row.id, name: row.name, severity: row.severity, timestamp: datetime(row.timestamp),
             duration: row.duration, description: row.description, context: row.context,
             logged_by: row.logged_by})
         WITH s, row
@@ -123,7 +138,13 @@ def load_recent_activity(session, patient):
         MATCH (p:Patient {id: $id})
         UNWIND $rows AS row
         CREATE (p)-[:HAS_EVENT]->(:Event {
-            type: row.type, description: row.description, timestamp: datetime(row.timestamp),
+            id: row.id, dose_id: row.dose_id, type: row.type, description: row.description, timestamp: datetime(row.timestamp),
             alert_level: row.alert_level, metadata: row.metadata, logged_by: row.logged_by})
     """, id=patient["id"], rows=events).consume()
-    print(f"6. Added last {DAYS} days: {len(symptoms)} symptoms, {len(events)} events")
+    session.run("""
+        MATCH (p:Patient {id: $id})
+        UNWIND $rows AS row
+        CREATE (p)-[:HAS_DOSE]->(d:Dose) SET d = row
+        WITH d MATCH (m:Medication {name: d.medicine}) CREATE (d)-[:OF]->(m)
+    """, id=patient["id"], rows=doses).consume()
+    print(f"6. Added last {DAYS} days: {len(symptoms)} symptoms, {len(events)} events, {len(doses)} doses")

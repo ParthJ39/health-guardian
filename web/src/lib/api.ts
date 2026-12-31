@@ -61,6 +61,7 @@ export interface Patient {
   care_circle?: string[]
   created_at?: string
   conditions?: Condition[]
+  timezone?: string
 }
 
 export interface Medication {
@@ -73,6 +74,23 @@ export interface Medication {
   time_schedule?: string[]
   start_date?: string
   prescribing_doctor?: string
+}
+
+export type DoseStatus = 'waiting' | 'taken' | 'not_sure' | 'skipped' | 'no_reply' | 'not_asked'
+export type DoseAnswer = 'taken' | 'skipped' | 'not_sure' | 'waiting'
+
+/** One scheduled dose on one day, and what a person has said about it. */
+export interface DoseRecord {
+  id: string
+  medicine: string
+  label: string
+  dosage?: string
+  date: string
+  time: string
+  due: string
+  status: DoseStatus
+  by?: string
+  answered_at?: string
 }
 
 export interface SymptomData {
@@ -138,12 +156,15 @@ export const api = {
     request(`/api/patient/${encodeURIComponent(id)}/medications/${encodeURIComponent(name)}`, {
       method: 'DELETE',
     }),
-  markTaken: (id: string, name: string, scheduled: string, loggedBy: string) =>
-    request(
-      `/api/patient/${encodeURIComponent(id)}/medications/${encodeURIComponent(name)}/taken?` +
-        q({ scheduled, logged_by: loggedBy }),
-      { method: 'POST' },
-    ),
+  doses: (id: string, from?: string, to?: string) =>
+    request<{ today: string; doses: DoseRecord[] }>(
+      `/api/patient/${encodeURIComponent(id)}/doses?` + q({ date_from: from, date_to: to }),
+    ).then((r) => r.doses),
+  answerDose: (id: string, doseId: string, status: DoseAnswer, loggedBy: string) =>
+    request(`/api/patient/${encodeURIComponent(id)}/doses`, {
+      ...json({ dose_id: doseId, status, logged_by: loggedBy }),
+      method: 'PUT',
+    }),
   sideEffects: (name: string) =>
     request<{ side_effects: string[] }>(`/api/medication/${encodeURIComponent(name)}/side-effects`).then(
       (r) => r.side_effects ?? [],
@@ -166,11 +187,6 @@ export const api = {
     return request<{ prescription_data: PrescriptionData }>('/api/upload/prescription', { method: 'POST', body }).then(
       (r) => r.prescription_data,
     )
-  },
-  transcribe: (wav: Blob) => {
-    const body = new FormData()
-    body.append('file', wav, 'voice.wav')
-    return request<{ text: string }>('/api/transcribe', { method: 'POST', body }).then((r) => r.text)
   },
 
   report: (id: string, start: string, end: string) =>

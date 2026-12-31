@@ -4,9 +4,10 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
+    "dev": "vite --port 8501 --strictPort",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
+    "test": "node --test \"tests/*.test.mjs\"",
     "preview": "vite preview"
   },
   "dependencies": {

@@ -11,7 +11,8 @@ export interface ChatTurn {
   text: string
   who?: string
   saved?: string[]
-  alert?: string
+  urgent?: { level: string; text: string }
+  notices?: string[]
   pending?: boolean
   failed?: boolean
 }
@@ -19,7 +20,7 @@ export interface ChatTurn {
 interface Metadata {
   type: 'metadata'
   logged?: string[]
-  context?: { highest_alert?: string }
+  status?: 'saved' | 'unread' | 'not_saved' | 'duplicate'
 }
 
 const newId = () => Math.random().toString(36).slice(2)
@@ -85,17 +86,22 @@ export function useChat(patientId: string | undefined, loggingAs: string) {
 
       return new Promise<boolean>((resolve) => {
         let acc = ''
-        let saved: string[] = []
+        const notices: string[] = []
         ws.onmessage = (ev) => {
-          let msg: Metadata | { type: 'content'; chunk: string } | { type: 'end' } | { type: 'error'; message: string }
+          let msg: Metadata | { type: 'urgent'; level: string; text: string } | { type: 'notice'; text: string } | { type: 'content'; chunk: string } | { type: 'end' } | { type: 'error'; message: string }
           try {
             msg = JSON.parse(ev.data)
           } catch {
             return
           }
           if (msg.type === 'metadata') {
-            saved = msg.logged ?? []
-            patch({ saved, alert: msg.context?.highest_alert })
+            // Only a message that was really saved may say so.
+            if (msg.status === 'saved') patch({ saved: msg.logged ?? [] })
+          } else if (msg.type === 'urgent') {
+            patch({ urgent: { level: msg.level, text: msg.text } })
+          } else if (msg.type === 'notice') {
+            notices.push(msg.text)
+            patch({ notices: [...notices] })
           } else if (msg.type === 'content') {
             acc += msg.chunk
             patch({ text: acc })
@@ -106,6 +112,7 @@ export function useChat(patientId: string | undefined, loggingAs: string) {
             patch({ pending: false })
             setBusy(false)
             void qc.invalidateQueries({ queryKey: ['timeline', patientId] })
+            void qc.invalidateQueries({ queryKey: ['doses', patientId] })
             resolve(true)
           }
         }
