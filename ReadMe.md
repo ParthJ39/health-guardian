@@ -23,8 +23,6 @@ Built for GDG Hack Mumbai 2026. Open source, and run on your own computer.
 | Call the API | [docs/api.md](docs/api.md) |
 | Know what is stored | [docs/data-model.md](docs/data-model.md) |
 | Run or read the tests | [docs/testing.md](docs/testing.md) |
-| Know why it is built this way | [docs/decisions.md](docs/decisions.md) |
-| See what was built, and when | [docs/progress.md](docs/progress.md) |
 
 ## Install
 
