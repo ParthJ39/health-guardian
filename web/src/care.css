@@ -7,3 +7,138 @@
   justify-content: center;
   min-height: 48px;
 }
+
+/* ---------- medicine form ---------- */
+.plain-fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.plain-fieldset legend {
+  font-weight: 640;
+  margin-bottom: 8px;
+}
+.search-box {
+  position: relative;
+}
+.search-box svg {
+  position: absolute;
+  left: 14px;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+.search-box .input {
+  padding-left: 44px;
+  width: 100%;
+}
+.results {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+  max-height: 340px;
+  overflow-y: auto;
+}
+.results li + li {
+  border-top: 1px solid var(--line);
+}
+.results button {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  min-height: 52px;
+  padding: 10px 14px;
+  text-align: left;
+  background: none;
+  border: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.results button:hover,
+.results button:focus-visible {
+  background: var(--stone);
+}
+.results small {
+  color: var(--ink-3);
+  overflow-wrap: anywhere;
+}
+.results .as-written span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.picked {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  background: var(--stone);
+  border-radius: var(--r-control);
+}
+.picked b {
+  font-size: 1.125rem;
+}
+.parts {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.part {
+  position: relative;
+  display: grid;
+  justify-items: start;
+  gap: 2px;
+  min-height: 72px;
+  padding: 12px;
+  background: var(--ground);
+  border: 1.5px solid var(--line-strong);
+  border-radius: var(--r-control);
+  font: inherit;
+  color: var(--ink);
+  cursor: pointer;
+}
+.part[aria-pressed='true'],
+.day[aria-pressed='true'] {
+  background: var(--care-wash);
+  border-color: var(--care);
+  color: var(--care-ink);
+}
+.part-mark {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+}
+.days {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.day {
+  min-width: 52px;
+  min-height: 44px;
+  background: var(--ground);
+  border: 1.5px solid var(--line-strong);
+  border-radius: var(--r-control);
+  font: inherit;
+  color: var(--ink);
+  cursor: pointer;
+}
+.more-options {
+  display: grid;
+  gap: 16px;
+}
+.readback {
+  align-items: flex-start;
+}
+@media (max-width: 480px) {
+  .parts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

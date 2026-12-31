@@ -27,6 +27,34 @@ export function parseMeta(e: EventData): Record<string, unknown> {
   }
 }
 
+// ---------- schedules in words ----------
+
+export interface Schedule {
+  time_schedule?: string[]
+  repeat?: string
+  weekdays?: number[]
+  end_date?: string
+  food?: string
+}
+
+/** The same words as `describe` in backend/core/doses.py, shown before saving. "Every day" is always spelled out. */
+export function describeSchedule(m: Schedule): string {
+  const and = (list: string[]) => list.join(` ${t('word.and')} `)
+  const times = and([...new Set(m.time_schedule ?? [])].sort())
+  let words: string
+  if (m.repeat === 'as_needed') words = t('schedule.asNeeded')
+  else if (!times) words = t('schedule.none')
+  else if (m.repeat === 'weekdays')
+    words = t('schedule.weekdays', { days: and([...(m.weekdays ?? [])].sort().map((d) => t(`day.full.${d}` as MessageKey))), times })
+  else words = t('schedule.daily', { times })
+  if (m.end_date) {
+    const [y, mo, d] = m.end_date.slice(0, 10).split('-').map(Number)
+    words += t('schedule.until', { date: new Date(y, mo - 1, d).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }) })
+  }
+  if (m.food) words += t(`schedule.${m.food}` as MessageKey)
+  return words
+}
+
 // ---------- dose slots ----------
 
 export type SlotState = 'done' | 'late' | 'due' | 'upcoming'

@@ -1,9 +1,10 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus, X } from 'lucide-react'
-import { t } from '../i18n'
-import { api } from '../lib/api'
+import { t, type MessageKey } from '../i18n'
+import { api, type Patient } from '../lib/api'
 import { firstName, useSession } from '../lib/session'
+import { USUAL_TIMES } from '../components/MedicineForm'
 import { Avatar, ErrorNotice, Loading, errorText } from '../components/ui'
 
 export function Profile() {
@@ -22,6 +23,18 @@ export function Profile() {
     },
   })
   const remove = useMutation({ mutationFn: (c: string) => api.removeCondition(patientId!, c), onSuccess: () => void refresh() })
+  const [person, setPerson] = useState('')
+  const saved = () => {
+    void refresh()
+    void qc.invalidateQueries({ queryKey: ['patients'] })
+  }
+  const addPerson = useMutation({
+    mutationFn: (care_circle: string[]) => api.updatePatient(patientId!, { care_circle }),
+    onSuccess: () => {
+      setPerson('')
+      saved()
+    },
+  })
   const condError = add.error || remove.error
 
   const p = detail.data ?? patient
@@ -50,9 +63,7 @@ export function Profile() {
               <dt>{t('profile.contact')}</dt>
               <dd>{p.emergency_contact ? <a href={`tel:${p.emergency_contact}`}>{p.emergency_contact}</a> : '—'}</dd>
             </dl>
-            <p className="meta" style={{ marginTop: 16 }}>
-              {t('profile.readonly')}
-            </p>
+            <EditDetails key={p.id} patient={p} onSaved={saved} />
           </section>
 
           <section className="panel" aria-labelledby="pc">
@@ -77,6 +88,23 @@ export function Profile() {
             ) : (
               <p className="muted">{t('profile.circle.none')}</p>
             )}
+            <form
+              className="inline-form"
+              onSubmit={(e) => {
+                e.preventDefault()
+                const n = person.trim()
+                if (n && !p.care_circle?.includes(n)) addPerson.mutate([...(p.care_circle ?? []), n])
+              }}
+            >
+              <label htmlFor="person" className="sr-only">
+                {t('profile.circle.add')}
+              </label>
+              <input id="person" className="input" value={person} onChange={(e) => setPerson(e.target.value)} placeholder={t('profile.circle.placeholder')} />
+              <button className="btn" disabled={!person.trim() || addPerson.isPending}>
+                <Plus size={18} aria-hidden="true" />
+                {t('profile.circle.add')}
+              </button>
+            </form>
           </section>
 
           <section className="panel" aria-labelledby="pcond" style={{ gridColumn: '1 / -1' }}>
@@ -133,5 +161,72 @@ export function Profile() {
         </div>
       )}
     </>
+  )
+}
+
+function EditDetails({ patient, onSaved }: { patient: Patient; onSaved: () => void }) {
+  const [open, setOpen] = useState(false)
+  const [form, setForm] = useState({
+    name: patient.name,
+    age: String(patient.age),
+    emergency_contact: patient.emergency_contact ?? '',
+    timezone: patient.timezone ?? 'Asia/Kolkata',
+  })
+  const [usual, setUsual] = useState(patient.usual_times?.length === 4 ? patient.usual_times : USUAL_TIMES)
+  const save = useMutation({
+    mutationFn: () => api.updatePatient(patient.id, { ...form, age: Number(form.age), usual_times: usual }),
+    onSuccess: () => {
+      setOpen(false)
+      onSaved()
+    },
+  })
+  if (!open)
+    return (
+      <button className="btn btn--small" style={{ marginTop: 16 }} onClick={() => setOpen(true)}>
+        {t('profile.edit')}
+      </button>
+    )
+  const field = (k: keyof typeof form, label: MessageKey, type = 'text') => (
+    <div className="field">
+      <label htmlFor={`d-${k}`}>{t(label)}</label>
+      <input id={`d-${k}`} type={type} className="input" value={form[k]} onChange={(e) => setForm((f) => ({ ...f, [k]: e.target.value }))} />
+    </div>
+  )
+  return (
+    <form
+      className="form"
+      style={{ marginTop: 16 }}
+      onSubmit={(e) => {
+        e.preventDefault()
+        save.mutate()
+      }}
+    >
+      {field('name', 'new.name')}
+      {field('age', 'profile.age', 'number')}
+      {field('emergency_contact', 'profile.contact', 'tel')}
+      {field('timezone', 'profile.timezone')}
+      <span className="hint">{t('profile.timezone.hint')}</span>
+      <fieldset className="field plain-fieldset">
+        <legend>{t('profile.usual')}</legend>
+        <div className="form-grid">
+          {(['morning', 'afternoon', 'evening', 'night'] as const).map((p, i) => (
+            <div className="field" key={p}>
+              <label htmlFor={`u-${p}`}>{t(`today.slot.${p}` as MessageKey)}</label>
+              <input id={`u-${p}`} type="time" required className="input" value={usual[i]} onChange={(e) => setUsual((u) => u.map((x, j) => (j === i ? e.target.value : x)))} />
+            </div>
+          ))}
+        </div>
+        <span className="hint">{t('profile.usual.hint')}</span>
+      </fieldset>
+      {save.error && <p className="notice notice--error">{t('profile.saveFailed', { detail: errorText(save.error) })}</p>}
+      <div className="form-actions">
+        <button type="button" className="btn" onClick={() => setOpen(false)}>
+          {t('meds.form.cancel')}
+        </button>
+        <button className="btn btn--ink" disabled={save.isPending || !form.name.trim()}>
+          {t('profile.save')}
+        </button>
+      </div>
+    </form>
   )
 }

@@ -2,6 +2,13 @@
 
 Newest first. Each milestone is only listed once its tests pass.
 
+## Milestone 2: entering medicines (31 December 2026)
+
+- Search about 93,000 Indian brands by typing a few letters (each person loads the list themselves).
+- Tap morning, afternoon, evening or night; some days only, when needed and end dates under "More options".
+- Edit times and strength, swap brands without losing history, and a confirm state ready for the bot.
+- Edit a person's details, usual times and care circle. New people go straight to their medicines.
+
 ## Milestone 1: a record you can trust (31 December 2026)
 
 - One path for every message, replacing two copies of the same steps.

@@ -44,17 +44,27 @@ Only show "saved" when `status` is `saved`. `POST /api/chat` does the same in on
 |---|---|
 | `GET /api/patients`, `GET /api/patient/{id}` | List; one with conditions |
 | `POST /api/patient` | Add |
-| `PUT /api/patient/{id}` | Change `name`, `age`, `gender`, `emergency_contact`, `care_circle`, `timezone` |
+| `PUT /api/patient/{id}` | Change `name`, `age`, `gender`, `emergency_contact`, `care_circle`, `timezone`, `usual_times` |
 | `POST /api/patient/{id}/conditions`, `DELETE …/conditions/{name}` | Conditions |
 
 ## Medicines
 
 | Route | Does |
 |---|---|
-| `GET`, `POST /api/patient/{id}/medications` | List, add |
-| `PUT`, `DELETE /api/patient/{id}/medications/{name}` | Change, remove (past doses stay) |
+| `GET /api/medicine-list/search?q=dolo 650` | Find a medicine. `available` is false until the list is loaded |
+| `GET /api/patient/{id}/medications` | List, each with `label`, `schedule_text` and `confirm` |
+| `POST /api/patient/{id}/medications` | Add. 409 if already on the list |
+| `PUT /api/patient/{id}/medications/{name}` | Change. A new schedule may wait in `pending` for a yes |
+| `DELETE /api/patient/{id}/medications/{name}` | Remove. Past doses stay |
 | `POST …/medications/{name}/taken` | Log one as-needed medicine |
 | `GET /api/medication/{name}/side-effects`, `GET /api/medication/interactions?med1=&med2=` | From the demo list |
+
+```json
+{"name": "Dolo", "dosage": "650 mg", "ingredient": "paracetamol", "time_schedule": ["08:00", "20:00"],
+ "repeat": "daily", "weekdays": [], "end_date": "", "food": "after", "prescribing_doctor": "Dr. Rao", "logged_by": "Linda"}
+```
+
+`repeat` is `daily`, `weekdays` (with `weekdays`, 0 is Monday) or `as_needed`.
 
 ## Records and report
 

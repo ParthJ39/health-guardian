@@ -176,20 +176,6 @@ def create_patient(patient: Patient):
 
 # ==================== MEDICATION ENDPOINTS ====================
 
-@app.get("/api/patient/{patient_id}/medications")
-def get_medications(patient_id: str):
-    """Get all medications for a patient.
-    
-    Args:
-        patient_id: Patient identifier
-        
-    Returns:
-        List of medications
-    """
-    medications = neo4j_service.get_medications(patient_id)
-    return {"patient_id": patient_id, "medications": medications}
-
-
 @app.get("/api/medication/{medication_name}/side-effects")
 def get_side_effects(medication_name: str):
     """Get known side effects for a medication.

@@ -27,6 +27,10 @@ def new_id() -> str:
     return uuid.uuid4().hex[:12]
 
 
+class AlreadyListed(ValueError):
+    pass
+
+
 class CareService:
     def __init__(self, store, now: Callable[[], datetime] = utcnow):
         self.store = store
@@ -132,6 +136,76 @@ class CareService:
 
     def known_medicine(self, patient_id: str, said: str) -> Optional[Dict]:
         return next((m for m in self.store.medicines(patient_id) if D.same_medicine(said, m)), None)
+
+    # ---------- medicines ----------
+
+    def add_medicine(self, patient: Dict, data: Dict, by: str = "") -> Dict:
+        """Add a medicine. It is asked about only after the person getting reminders confirms it."""
+        problem = D.validate_schedule(data)
+        if problem:
+            raise ValueError(problem)
+        taken = {m["name"].lower(): m for m in self.store.medicines(patient["id"])}
+        name = " ".join((data.get("name") or "").split())
+        if not name:
+            raise ValueError("Enter the medicine name")
+        if name.lower() in taken:
+            # The same brand in another strength is a second medicine: "Thyronorm" and "Thyronorm 25 mcg".
+            stronger = f"{name} {data.get('strength') or data.get('dosage') or ''}".strip()
+            if (data.get("dosage") or "") == (taken[name.lower()].get("dosage") or "") or stronger.lower() in taken:
+                raise AlreadyListed(f"{name} is already on the list. Edit it instead.")
+            name = stronger
+        now = to_utc_text(self.now())
+        med = self.store.add_medicine(patient["id"], {**data, "name": name, "active": True, "added_by": by, "confirm": "pending",
+                                                      "effective_from": now, "changed_at": now})
+        self.sync_doses(patient)
+        return med
+
+    def change_medicine(self, patient: Dict, name: str, changes: Dict, by: str = "") -> Optional[Dict]:
+        """Change a medicine.
+
+        If someone gets reminders and had confirmed the old schedule, a new schedule waits for their yes and the
+        old one keeps running. Everything else, such as a brand swap or the doctor's name, applies at once.
+        """
+        med = next((m for m in self.store.medicines(patient["id"]) if m["name"] == name), None)
+        if not med:
+            return None
+        waiting = json.loads(med.get("pending") or "{}")
+        changes = {k: v for k, v in changes.items() if v != med.get(k) or k in waiting}
+        problem = D.validate_schedule({**med, **changes})
+        if problem:
+            raise ValueError(problem)
+        schedule = {k: v for k, v in changes.items() if k in D.SCHEDULE_FIELDS}
+        rest = {k: v for k, v in changes.items() if k not in D.SCHEDULE_FIELDS}
+        now = to_utc_text(self.now())
+        if schedule:
+            if med.get("confirm") in ("yes", "change_pending", "change_disputed") and self.reminders_on(patient):
+                rest.update(pending=json.dumps({**waiting, **schedule}), confirm="change_pending", changed_at=now, confirm_asked="", added_by=by)
+            else:
+                rest.update(schedule, pending="", confirm="pending", effective_from=now, changed_at=now, confirm_asked="", added_by=by)
+        elif med.get("confirm") == "disputed":
+            rest.update(confirm="pending", confirm_asked="", changed_at=now)  # saving it again asks again
+        updated = self.store.set_medicine(patient["id"], name, rest) if rest else med
+        self.sync_doses(patient)
+        return updated
+
+    def confirm_medicine(self, patient: Dict, name: str, ok: bool, by: str = "") -> Optional[Dict]:
+        """The answer to 'Is this right?'. Yes starts reminders; no keeps things as they were and tells the family."""
+        med = next((m for m in self.store.medicines(patient["id"]) if m["name"] == name), None)
+        if not med:
+            return None
+        if ok:
+            changes = {"confirm": "yes", "confirmed_by": by, "pending": "", "confirm_note": ""}
+            if med.get("pending"):
+                changes.update(json.loads(med["pending"]), effective_from=to_utc_text(self.now()))
+        else:
+            # A disputed change leaves the confirmed schedule running; a disputed medicine is never asked about.
+            changes = {"confirm": "change_disputed" if med.get("pending") else "disputed", "confirm_note": f"{by or 'They'} said this is not right"}
+        med = self.store.set_medicine(patient["id"], name, changes)
+        self.sync_doses(patient)
+        return med
+
+    def reminders_on(self, patient: Dict) -> bool:
+        return False  # replaced when someone can be connected
 
     # ---------- messages and entries ----------
 

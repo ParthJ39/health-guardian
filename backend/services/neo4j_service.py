@@ -406,7 +406,7 @@ class Neo4jService:
     # What belongs to this patient's use of a medicine. It lives on TAKES, never on the shared medicine.
     TAKES_FIELDS = ("dosage", "frequency", "purpose", "time_schedule", "prescribing_doctor", "active", "brand", "ingredient",
                     "strength", "list_code", "repeat", "weekdays", "end_date", "food", "confirm", "confirm_note", "pending",
-                    "effective_from", "added_by")
+                    "effective_from", "added_by", "changed_at")
 
     def add_medication(self, patient_id: str, med_data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         """Add a medication to a patient's regimen.

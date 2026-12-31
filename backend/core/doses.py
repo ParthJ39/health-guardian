@@ -26,6 +26,30 @@ GENERIC_NAMES = {
 }
 
 
+DAY_NAMES = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+# Changing any of these changes what a reminder would ask, so the person confirms it.
+SCHEDULE_FIELDS = ("dosage", "time_schedule", "repeat", "weekdays", "end_date", "active")
+
+
+def describe(med: Dict) -> str:
+    """The schedule in words. 'Every day' is always spelled out: a weekly medicine reminded daily would be dangerous."""
+    times = " and ".join(sorted(set(med.get("time_schedule") or [])))
+    repeat = med.get("repeat") or "daily"
+    if repeat == "as_needed":
+        words = "only when needed, no reminders"
+    elif not times:
+        words = "no set times, no reminders"
+    elif repeat == "weekdays":
+        words = f"only on {' and '.join(DAY_NAMES[d] for d in sorted(med.get('weekdays') or []))} at {times}"
+    else:
+        words = f"every day at {times}"
+    if med.get("end_date"):
+        words += f", until {date.fromisoformat(str(med['end_date'])[:10]).strftime('%-d %B %Y')}"
+    if med.get("food"):
+        words += {"before": ", before food", "after": ", after food", "with": ", with food"}.get(med["food"], "")
+    return words
+
+
 def dose_id(patient_id: str, medicine: str, day: str, hhmm: str) -> str:
     return f"{patient_id}|{medicine}|{day}|{hhmm}"
 

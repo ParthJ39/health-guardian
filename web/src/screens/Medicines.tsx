@@ -1,11 +1,12 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQueries, useQueryClient } from '@tanstack/react-query'
-import { Camera, Info, Plus, TriangleAlert, X } from 'lucide-react'
+import { CircleAlert, Clock, Pencil, Plus, TriangleAlert } from 'lucide-react'
 import { t } from '../i18n'
 import { api, type Medication } from '../lib/api'
-import { matchesEffect } from '../lib/care'
+import { describeSchedule, matchesEffect } from '../lib/care'
 import { firstName, useMedications, useSession, useSideEffects, useTimeline } from '../lib/session'
-import { Dialog, ErrorNotice, Loading, Sheet, errorText } from '../components/ui'
+import { MedicineForm } from '../components/MedicineForm'
+import { Dialog, ErrorNotice, Loading } from '../components/ui'
 
 export function Medicines() {
   const { patient, patientId } = useSession()
@@ -98,42 +99,47 @@ export function Medicines() {
         </>
       )}
 
-      {adding && <AddMedicine patientId={patientId!} onClose={() => setAdding(false)} />}
+      {adding && <MedicineForm onClose={() => setAdding(false)} />}
     </>
   )
 }
 
 function MedCard({ med, effects, recent, patientId }: { med: Medication; effects: string[]; recent: string[]; patientId: string }) {
   const qc = useQueryClient()
+  const { loggingAs } = useSession()
   const [confirm, setConfirm] = useState(false)
+  const [editing, setEditing] = useState(false)
+  const pending = med.pending ? { ...med, ...JSON.parse(med.pending) } : undefined
+  const logOne = useMutation({
+    mutationFn: () => api.logAsNeeded(patientId, med.name, loggingAs),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['timeline', patientId] }),
+  })
   const remove = useMutation({
     mutationFn: () => api.removeMedication(patientId, med.name),
     onSuccess: () => {
       setConfirm(false)
       void qc.invalidateQueries({ queryKey: ['meds', patientId] })
+      void qc.invalidateQueries({ queryKey: ['doses', patientId] })
     },
   })
   return (
     <article className="med">
       <div className="med-head">
-        <h2 className="med-name">{med.name}</h2>
+        <h2 className="med-name">{med.label ?? med.name}</h2>
         {med.dosage && <span className="med-dose">{med.dosage}</span>}
       </div>
+      {med.confirm && med.confirm !== 'yes' && (
+        <p className={`notice${med.confirm.endsWith('disputed') ? ' notice--error' : ''}`}>
+          {med.confirm.endsWith('disputed') ? <CircleAlert size={18} aria-hidden="true" /> : <Clock size={18} aria-hidden="true" />}
+          <span>
+            {t(`meds.confirm.${med.confirm}`, { note: med.confirm_note ?? '', change: pending ? `${pending.dosage}, ${describeSchedule(pending)}` : '' })}
+          </span>
+        </p>
+      )}
       <dl>
         <dt>{t('meds.times')}</dt>
         <dd>
-          {med.time_schedule?.length ? (
-            <span className="med-times">
-              {med.time_schedule.map((tm) => (
-                <span key={tm} className="chip chip--plain">
-                  {tm}
-                </span>
-              ))}
-              {med.frequency && <span className="meta" style={{ alignSelf: 'center' }}>{med.frequency}</span>}
-            </span>
-          ) : (
-            <span className="muted">{med.frequency || t('meds.noTimes')}</span>
-          )}
+          {med.schedule_text ?? describeSchedule(med)}
         </dd>
         {med.purpose && (
           <>
@@ -167,11 +173,24 @@ function MedCard({ med, effects, recent, patientId }: { med: Medication; effects
         )}
       </div>
       <div className="med-foot">
-        <span />
-        <button className="btn btn--ghost btn--small" onClick={() => setConfirm(true)}>
-          {t('meds.remove')}
-        </button>
+        {med.repeat === 'as_needed' ? (
+          <button className="btn btn--small" onClick={() => logOne.mutate()} disabled={logOne.isPending}>
+            {t(logOne.isSuccess ? 'meds.logOne.done' : 'meds.logOne')}
+          </button>
+        ) : (
+          <span />
+        )}
+        <span style={{ display: 'flex', gap: 8 }}>
+          <button className="btn btn--small" onClick={() => setEditing(true)}>
+            <Pencil size={16} aria-hidden="true" />
+            {t('meds.edit')}
+          </button>
+          <button className="btn btn--ghost btn--small" onClick={() => setConfirm(true)}>
+            {t('meds.remove')}
+          </button>
+        </span>
       </div>
+      {editing && <MedicineForm med={med} onClose={() => setEditing(false)} />}
       {confirm && (
         <Dialog title={t('meds.remove.confirm', { med: med.name })} onClose={() => setConfirm(false)}>
           {remove.error && <p className="notice notice--error">{t('meds.removeFailed', { med: med.name })}</p>}
@@ -186,146 +205,5 @@ function MedCard({ med, effects, recent, patientId }: { med: Medication; effects
         </Dialog>
       )}
     </article>
-  )
-}
-
-function AddMedicine({ patientId, onClose }: { patientId: string; onClose: () => void }) {
-  const qc = useQueryClient()
-  const [form, setForm] = useState({ name: '', dosage: '', frequency: '', purpose: '', prescribing_doctor: '' })
-  const [times, setTimes] = useState<string[]>([])
-  const [newTime, setNewTime] = useState('08:00')
-  const [photo, setPhoto] = useState<'idle' | 'reading' | 'done' | 'failed'>('idle')
-  const [missingName, setMissingName] = useState(false)
-
-  const save = useMutation({
-    mutationFn: () =>
-      api.addMedication(patientId, {
-        name: form.name.trim(),
-        dosage: form.dosage.trim(),
-        frequency: form.frequency.trim(),
-        purpose: form.purpose.trim(),
-        prescribing_doctor: form.prescribing_doctor.trim() || undefined,
-        time_schedule: [...times].sort(),
-      }),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ['meds', patientId] })
-      onClose()
-    },
-  })
-
-  const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) => setForm((f) => ({ ...f, [k]: e.target.value }))
-
-  const readPhoto = async (file?: File) => {
-    if (!file) return
-    setPhoto('reading')
-    try {
-      const d = await api.readPrescription(file)
-      setForm((f) => ({
-        name: d.medication_name || f.name,
-        dosage: d.dosage || f.dosage,
-        frequency: d.frequency || f.frequency,
-        purpose: f.purpose,
-        prescribing_doctor: d.prescribing_doctor || f.prescribing_doctor,
-      }))
-      setPhoto('done')
-    } catch {
-      setPhoto('failed')
-    }
-  }
-
-  return (
-    <Sheet title={t('meds.form.title')} onClose={onClose}>
-      <form
-        className="form"
-        onSubmit={(e) => {
-          e.preventDefault()
-          if (!form.name.trim()) {
-            setMissingName(true)
-            return
-          }
-          save.mutate()
-        }}
-      >
-        <label className="upload">
-          <Camera size={22} aria-hidden="true" />
-          <span style={{ flex: 1 }}>{photo === 'reading' ? t('meds.form.photo.reading') : t('meds.form.photo')}</span>
-          <input type="file" accept="image/*" capture="environment" onChange={(e) => void readPhoto(e.target.files?.[0])} disabled={photo === 'reading'} />
-        </label>
-        {photo === 'done' && <p className="notice notice--care">{t('meds.form.photo.done')}</p>}
-        {photo === 'failed' && <p className="notice notice--error">{t('meds.form.photo.failed')}</p>}
-
-        <div className="field">
-          <label htmlFor="m-name">{t('meds.form.name')}</label>
-          <input
-            id="m-name"
-            className="input"
-            value={form.name}
-            onChange={(e) => {
-              setMissingName(false)
-              set('name')(e)
-            }}
-            aria-invalid={missingName}
-            aria-describedby={missingName ? 'm-name-err' : undefined}
-            data-autofocus
-          />
-          {missingName && (
-            <span id="m-name-err" className="hint" style={{ color: 'var(--urgent)' }}>
-              {t('meds.form.required')}
-            </span>
-          )}
-        </div>
-        <div className="form-grid">
-          <div className="field">
-            <label htmlFor="m-dose">{t('meds.form.dosage')}</label>
-            <input id="m-dose" className="input" value={form.dosage} onChange={set('dosage')} placeholder={t('meds.form.dosage.hint')} />
-          </div>
-          <div className="field">
-            <label htmlFor="m-freq">{t('meds.form.frequency')}</label>
-            <input id="m-freq" className="input" value={form.frequency} onChange={set('frequency')} placeholder={t('meds.form.frequency.hint')} />
-          </div>
-        </div>
-        <fieldset className="field" style={{ border: 0, padding: 0, margin: 0 }}>
-          <legend style={{ fontWeight: 640, marginBottom: 6 }}>{t('meds.form.times')}</legend>
-          <div className="times-edit">
-            {times.map((tm) => (
-              <span className="time-tag" key={tm}>
-                {tm}
-                <button type="button" onClick={() => setTimes((x) => x.filter((y) => y !== tm))} aria-label={t('meds.form.removeTime', { time: tm })}>
-                  <X size={16} aria-hidden="true" />
-                </button>
-              </span>
-            ))}
-            <input type="time" className="input" style={{ width: 130 }} value={newTime} onChange={(e) => setNewTime(e.target.value)} aria-label={t('meds.form.addTime')} />
-            <button type="button" className="btn" onClick={() => newTime && !times.includes(newTime) && setTimes((x) => [...x, newTime].sort())}>
-              <Plus size={18} aria-hidden="true" />
-              {t('meds.form.addTime')}
-            </button>
-          </div>
-        </fieldset>
-        <div className="form-grid">
-          <div className="field">
-            <label htmlFor="m-purpose">{t('meds.form.purpose')}</label>
-            <input id="m-purpose" className="input" value={form.purpose} onChange={set('purpose')} />
-          </div>
-          <div className="field">
-            <label htmlFor="m-doc">{t('meds.form.doctor')}</label>
-            <input id="m-doc" className="input" value={form.prescribing_doctor} onChange={set('prescribing_doctor')} />
-          </div>
-        </div>
-        <p className="notice">
-          <Info size={18} aria-hidden="true" />
-          {t('meds.form.note')}
-        </p>
-        {save.error && <p className="notice notice--error">{t('meds.form.failed', { detail: errorText(save.error) })}</p>}
-        <div className="form-actions">
-          <button type="button" className="btn" onClick={onClose}>
-            {t('meds.form.cancel')}
-          </button>
-          <button className="btn btn--ink" disabled={save.isPending}>
-            {save.isPending ? t('meds.form.saving') : t('meds.form.save')}
-          </button>
-        </div>
-      </form>
-    </Sheet>
   )
 }

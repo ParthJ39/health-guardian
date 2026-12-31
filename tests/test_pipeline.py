@@ -35,8 +35,8 @@ class BrokenStore(MemoryStore):
 def world():
     store, clock = MemoryStore(), Clock("2026-12-31T08:10:00+05:30")
     store.add_patient()
-    store.add_medicine("P1", "Metformin", ["08:00", "20:00"])
-    store.add_medicine("P1", "Lisinopril", ["08:00"])
+    store.has_medicine("P1", "Metformin", ["08:00", "20:00"])
+    store.has_medicine("P1", "Lisinopril", ["08:00"])
     llm = FakeLLM()
     return GuardianAgent(care=CareService(store, clock), llm=llm, side_effects=lambda m: ["Dizziness"] if m == "Lisinopril" else []), store, llm, clock
 

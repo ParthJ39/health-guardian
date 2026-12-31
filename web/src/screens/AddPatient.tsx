@@ -38,7 +38,7 @@ export function AddPatient() {
       setPatientId(p.id)
       const me = p.care_circle?.[0]
       if (me) localStorage.setItem(`hg.as.${p.id}`, me)
-      nav('/')
+      nav('/medicines')
     },
   })
 

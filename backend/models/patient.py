@@ -3,7 +3,9 @@ Patient data models for Family Health Guardian.
 Defines Pydantic models for Patient and Condition entities.
 """
 
-from pydantic import BaseModel, Field
+import re
+
+from pydantic import BaseModel, Field, field_validator
 from datetime import datetime
 from typing import List, Optional
 
@@ -69,6 +71,15 @@ class PatientUpdate(BaseModel):
     emergency_contact: Optional[str] = None
     care_circle: Optional[List[str]] = None
     timezone: Optional[str] = None
+    usual_times: Optional[List[str]] = Field(None, min_length=4, max_length=4, description="Morning, afternoon, evening and night",
+                                             examples=[["08:00", "14:00", "20:00", "22:00"]])
+
+    @field_validator("usual_times")
+    @classmethod
+    def _real_times(cls, value):
+        if value and not all(re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", t) for t in value):
+            raise ValueError("Times look like 08:00")
+        return value
     
     class Config:
         json_schema_extra = {

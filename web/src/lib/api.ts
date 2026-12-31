@@ -62,6 +62,7 @@ export interface Patient {
   created_at?: string
   conditions?: Condition[]
   timezone?: string
+  usual_times?: string[]
 }
 
 export interface Medication {
@@ -74,6 +75,32 @@ export interface Medication {
   time_schedule?: string[]
   start_date?: string
   prescribing_doctor?: string
+  /** "Dolo 650 (paracetamol)" and "every day at 08:00", written by the backend */
+  label?: string
+  schedule_text?: string
+  brand?: string
+  ingredient?: string
+  list_code?: string
+  repeat?: 'daily' | 'weekdays' | 'as_needed'
+  weekdays?: number[]
+  end_date?: string
+  food?: 'before' | 'after' | 'with' | ''
+  confirm?: 'yes' | 'pending' | 'disputed' | 'change_pending' | 'change_disputed'
+  confirm_note?: string
+  pending?: string
+}
+
+export type MedicationInput = Omit<Partial<Medication>, 'label' | 'schedule_text' | 'confirm' | 'confirm_note' | 'pending'> & {
+  strength?: string
+  logged_by?: string
+}
+
+export interface ListedMedicine {
+  code: string
+  brand: string
+  ingredient: string
+  strength: string
+  form: string
 }
 
 export type DoseStatus = 'waiting' | 'taken' | 'not_sure' | 'skipped' | 'no_reply' | 'not_asked'
@@ -145,13 +172,23 @@ export const api = {
   patients: () => request<{ patients: Patient[] }>('/api/patients').then((r) => r.patients),
   patient: (id: string) => request<Patient>(`/api/patient/${encodeURIComponent(id)}`),
   createPatient: (p: Patient) => request<Patient>('/api/patient', json(p)),
+  updatePatient: (id: string, changes: Partial<Patient>) =>
+    request<{ patient: Patient }>(`/api/patient/${encodeURIComponent(id)}`, { ...json(changes), method: 'PUT' }).then((r) => r.patient),
 
   medications: (id: string) =>
     request<{ medications: Medication[] }>(`/api/patient/${encodeURIComponent(id)}/medications`).then(
       (r) => r.medications,
     ),
-  addMedication: (id: string, med: Medication) =>
+  addMedication: (id: string, med: MedicationInput) =>
     request(`/api/patient/${encodeURIComponent(id)}/medications`, json(med)),
+  updateMedication: (id: string, name: string, changes: MedicationInput) =>
+    request(`/api/patient/${encodeURIComponent(id)}/medications/${encodeURIComponent(name)}`, { ...json(changes), method: 'PUT' }),
+  logAsNeeded: (id: string, name: string, loggedBy: string) =>
+    request(`/api/patient/${encodeURIComponent(id)}/medications/${encodeURIComponent(name)}/taken?` + q({ logged_by: loggedBy }), {
+      method: 'POST',
+    }),
+  searchMedicines: (text: string) =>
+    request<{ available: boolean; results: ListedMedicine[] }>('/api/medicine-list/search?' + q({ q: text })),
   removeMedication: (id: string, name: string) =>
     request(`/api/patient/${encodeURIComponent(id)}/medications/${encodeURIComponent(name)}`, {
       method: 'DELETE',

@@ -31,3 +31,6 @@ DESIGN.md
 PRODUCT.md
 web/README.md
 docs/superpowers/
+data/medicines.db
+data/medicines.new
+data/uploads/

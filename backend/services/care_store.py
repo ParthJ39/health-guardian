@@ -71,6 +71,9 @@ class CareStore:
     def medicines(self, patient_id: str) -> List[Dict]:
         return self.neo4j.get_medications(patient_id)
 
+    def add_medicine(self, patient_id: str, data: Dict) -> Optional[Dict]:
+        return self.neo4j.add_medication(patient_id, data)
+
     def set_medicine(self, patient_id: str, name: str, changes: Dict) -> Optional[Dict]:
         """Change how THIS patient takes a medicine. Never touches the shared medicine."""
         rows = self._run("""

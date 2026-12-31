@@ -20,6 +20,11 @@ flowchart LR
 **Shared or personal?** `Medication`, `Condition` and `SideEffect` are shared by all patients. Everything about how one
 person takes a medicine sits on their own `TAKES` link, so two people on the same medicine never share a dose.
 
+## How someone takes a medicine (`TAKES`)
+
+`dosage`, `time_schedule`, `repeat`, `weekdays`, `end_date`, `food`, `brand`, `ingredient`, `prescribing_doctor`, plus `confirm` and
+`pending` ([what they mean](features/2-medicine-setup.md#the-logic)) and `effective_from`, the moment the current schedule began.
+
 ## Dose
 
 One record per scheduled dose. Its id is `patient|medicine|date|time`, so it cannot exist twice.

@@ -35,9 +35,11 @@ def add(client, pid, name="Zztest", **more):
     return client.post(f"/api/patient/{pid}/medications", json=body)
 
 
-def test_adding_a_medicine_that_already_exists_works(client, pid):
-    for _ in range(2):
-        assert add(client, pid, "Zztest").status_code == 200
+def test_adding_a_medicine_that_is_already_on_the_list(client, pid):
+    assert add(client, pid, "Zztest").status_code == 200
+    r = add(client, pid, "zztest")
+    assert r.status_code == 409 and "Edit it" in r.json()["detail"]
+    assert add(client, pid, "Zztest", dosage="10mg").json()["medication"]["name"] == "Zztest 10mg"  # another strength
 
 
 def test_dose_life_cycle(client, pid):
@@ -64,7 +66,7 @@ def test_two_patients_on_one_medicine_keep_their_own_dose(client, pid):
     try:
         add(client, pid, dosage="5mg")
         add(client, other, dosage="10mg")
-        client.put(f"/api/patient/{other}/medications/Zztest", json={"dosage": "20mg"})
+        assert client.put(f"/api/patient/{other}/medications/Zztest", json={"dosage": "20mg"}).status_code == 200
         assert client.get(f"/api/patient/{pid}/medications").json()["medications"][0]["dosage"] == "5mg"
         assert client.get(f"/api/patient/{other}/medications").json()["medications"][0]["dosage"] == "20mg"
     finally:
@@ -103,3 +105,31 @@ def test_a_named_zone_is_returned_as_a_plain_offset(client, pid):
     get_care_store()._run("""MATCH (p:Patient {id: $id}) CREATE (p)-[:HAS_EVENT]->(:Event {id: 'x', type: 'note', description: 'hi',
         timestamp: datetime({datetime: localdatetime(), timezone: 'Asia/Kolkata'})})""", id=pid)
     assert client.get(f"/api/patient/{pid}/timeline").json()["timeline"][0]["timestamp"].endswith("+05:30")
+
+
+def test_schedule_is_checked_and_described(client, pid):
+    assert add(client, pid, time_schedule=["8am"]).status_code == 400
+    assert add(client, pid, time_schedule=["08:00"], repeat="weekdays", weekdays=[]).status_code == 400
+    assert add(client, pid, time_schedule=["08:00"], repeat="weekdays", weekdays=[6]).status_code == 200
+    med, = client.get(f"/api/patient/{pid}/medications").json()["medications"]
+    assert med["schedule_text"] == "only on Sunday at 08:00"
+
+
+def test_removing_a_medicine_removes_only_future_doses(client, pid):
+    from backend.services.care_store import get_care_store
+    add(client, pid)
+    get_care_store().set_medicine(pid, "Zztest", {"effective_from": "2020-01-01T00:00:00+00:00"})
+    first = client.get(f"/api/patient/{pid}/doses").json()["doses"][0]["id"]
+    client.put(f"/api/patient/{pid}/doses", json={"dose_id": first, "status": "taken"})
+    client.delete(f"/api/patient/{pid}/medications/Zztest")
+    assert [d["status"] for d in client.get(f"/api/patient/{pid}/doses").json()["doses"]] == ["taken"]
+
+
+def test_search_route_answers_with_or_without_the_list(client):
+    r = client.get("/api/medicine-list/search?q=dolo")
+    assert r.status_code == 200 and set(r.json()) == {"available", "results"}
+
+
+def test_usual_times_must_be_times(client, pid):
+    assert client.put(f"/api/patient/{pid}", json={"usual_times": ["07:30", "13:00", "20:00", "22:00"]}).status_code == 200
+    assert client.put(f"/api/patient/{pid}", json={"usual_times": ["7", "13:00", "20:00", "22:00"]}).status_code == 422

@@ -58,3 +58,10 @@ test('the feed groups one person’s doses for one time', () => {
   const m = (med) => event('medication_taken', '2026-12-31T08:05:00+05:30', { medication: med, scheduled: '08:00', date: '2026-12-31' })
   assert.deepEqual(care.buildFeed([m('A'), m('B')]).map((e) => e.text), ['Marked 2 morning doses taken'])
 })
+
+test('schedules read the same as the backend’s', () => {
+  assert.equal(care.describeSchedule({ time_schedule: ['20:00', '08:00'] }), 'every day at 08:00 and 20:00')
+  assert.equal(care.describeSchedule({ time_schedule: ['08:00'], repeat: 'weekdays', weekdays: [3, 0] }), 'only on Monday and Thursday at 08:00')
+  assert.equal(care.describeSchedule({ time_schedule: ['08:00'], end_date: '2027-01-05', food: 'after' }), 'every day at 08:00, until 5 January 2027, after food')
+  assert.equal(care.describeSchedule({ repeat: 'as_needed' }), 'only when needed, no reminders')
+})

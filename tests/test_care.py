@@ -27,7 +27,7 @@ def world(request):
     if request.param == "memory":
         store, pid, med = MemoryStore(), "P1", "Metformin"
         store.add_patient()
-        store.add_medicine(times=["08:00", "20:00"])
+        store.has_medicine(times=["08:00", "20:00"])
         yield CareService(store, clock), store, store.patient(pid), med, clock
         return
     pid = f"TEST-{uuid.uuid4().hex[:8]}"

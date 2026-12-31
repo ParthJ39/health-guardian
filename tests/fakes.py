@@ -28,9 +28,13 @@ class MemoryStore:
         self._meds[pid] = {}
         return self._patients[pid]
 
-    def add_medicine(self, pid="P1", name="Metformin", times=("08:00",), **more):
+    def has_medicine(self, pid="P1", name="Metformin", times=("08:00",), **more):
         self._meds[pid][name] = {"name": name, "dosage": "500mg", "time_schedule": list(times),
                                  "effective_from": "2026-12-31T00:00:00+00:00", "confirm": "yes", **more}
+
+    def add_medicine(self, pid, data):
+        self._meds[pid][data["name"]] = copy.deepcopy(data)
+        return copy.deepcopy(data)
 
     # the CareStore interface
     def patients(self):

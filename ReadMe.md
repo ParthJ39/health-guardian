@@ -54,6 +54,13 @@ You need Python 3.12 or newer (tested on 3.14), Node 22 or newer, [Neo4j Desktop
 
    Running this again resets the two demo patients and **erases anything logged for them**. Other patients are kept.
 
+5. Optional, recommended in India: load the medicine list, so medicines can be found by typing a few letters. Read the
+   licence it prints first, then add `--accept-licence`:
+
+   ```bash
+   python data/import_medicines.py --download
+   ```
+
 ## Run
 
 In one terminal, the backend:
