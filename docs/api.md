@@ -75,6 +75,22 @@ Only show "saved" when `status` is `saved`. `POST /api/chat` does the same in on
 | `PUT /api/patient/{id}/contacts/reminders` | `{"name": "Linda"}` chooses the one person who gets the reminders |
 | `POST /api/patient/{id}/contacts/disconnect` | `{"name": "Linda"}` stops all messages to them |
 
+## Prescriptions and questions
+
+| Route | Does |
+|---|---|
+| `POST /api/prescriptions/read` | Form field `file`, a photo. Returns a draft: `doctor`, `date`, `medicines`. **Saves nothing** |
+| `POST /api/patient/{id}/prescriptions` | Form fields `prescription` (JSON below) and, if you have it, `photo`. 400 unless every line has `confirmed: true` |
+| `GET /api/patient/{id}/prescriptions` | Newest first |
+| `GET …/prescriptions/{rx}/photo`, `DELETE …/prescriptions/{rx}` | The photo; remove both |
+| `GET /api/patient/{id}/doctor-questions` | `questions` (each with `title`, `question`, `chain`, `state`), `taking`, `reported` |
+| `PUT /api/patient/{id}/doctor-questions/{question}` | `{"state": "answered", "note": "500 mg is right"}`. Also `hidden` or `open` |
+
+```json
+{"doctor": "Dr. Rao", "date": "2026-12-01", "logged_by": "Linda",
+ "medicines": [{"name": "Glycomet", "dosage": "500 mg", "timing": "1-0-1", "ingredient": "metformin", "confirmed": true}]}
+```
+
 ## Records and report
 
 | Route | Does |

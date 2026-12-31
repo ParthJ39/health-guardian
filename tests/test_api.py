@@ -144,3 +144,33 @@ def test_connecting_people(client, pid):
     r = client.post(f"/api/patient/{pid}/contacts/link", json={"name": "Linda"})
     assert r.status_code == 409 and "TELEGRAM_BOT_TOKEN" in r.json()["detail"]  # no bot runs in tests
     assert client.post(f"/api/patient/{pid}/contacts/disconnect", json={"name": "Linda"}).status_code == 404
+
+
+def test_prescriptions_and_questions(client, pid, tmp_path, monkeypatch):
+    import json
+    from backend.services import trail
+    from backend.services.care_store import get_care_store
+    monkeypatch.setattr(trail.Trail.__init__, "__defaults__", (tmp_path,))
+    get_care_store().prepare()
+    add(client, pid, "Zztest", dosage="5mg")
+    base = f"/api/patient/{pid}"
+    lines = [{"name": "Zztest", "dosage": "10 mg", "timing": "1-0-1", "confirmed": True}, {"name": "Zzother", "confirmed": True}]
+    body = {"doctor": "Zz Rao", "date": "2026-12-01", "medicines": lines, "logged_by": "Linda"}
+    photo = {"photo": ("a.jpg", b"\xff\xd8\xff000", "image/jpeg")}
+    saved = client.post(f"{base}/prescriptions", data={"prescription": json.dumps(body)}, files=photo)
+    assert saved.status_code == 200, saved.text
+    rx = client.get(f"{base}/prescriptions").json()["prescriptions"][0]
+    assert [m["name"] for m in rx["medicines"]] == ["Zztest", "Zzother"] and rx["doctor"] == "Dr. Zz Rao"
+    assert client.get(f"{base}/prescriptions/{rx['id']}/photo").content == photo["photo"][1]
+    assert client.get(f"/api/patient/other/prescriptions/{rx['id']}/photo").status_code == 404
+    assert [m["name"] for m in client.get(f"{base}/medications").json()["medications"]] == ["Zztest"]
+    q = client.get(f"{base}/doctor-questions").json()["questions"]
+    assert [x["kind"] for x in q] == ["taken_differs"]
+    after = client.put(f"{base}/doctor-questions/{q[0]['id']}", json={"state": "answered", "note": "10 is right"}).json()["questions"]
+    assert after[0]["state"] == "answered"
+    unchecked = {**body, "medicines": [{"name": "Zztest"}]}
+    assert client.post(f"{base}/prescriptions", data={"prescription": json.dumps(unchecked)}).status_code == 400
+    assert client.post(f"{base}/prescriptions", data={"prescription": json.dumps(body)}, files={"photo": ("a.jpg", b"<html>", "image/jpeg")}).status_code == 400
+    assert client.delete(f"{base}/prescriptions/{rx['id']}").status_code == 200
+    assert get_care_store()._run("MATCH (d:Doctor {id: $i}) RETURN d.id AS i", i=f"{pid}|zz rao") == []
+    assert not list(tmp_path.iterdir())

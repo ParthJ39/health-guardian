@@ -15,6 +15,10 @@ flowchart LR
   P -->|REACHED_BY| CT((Contact))
   P -->|HAS_PROMPT| PR((Prompt))
   P -->|HAS_NOTICE| OB((Outbox))
+  P -->|HAS_PRESCRIPTION| RX((Prescription))
+  DR((Doctor)) -->|WROTE| RX
+  RX -->|LISTS<br/>dose as written| M
+  P -->|HAS_QUESTION| Q((Question))
   P -->|HAS_CONDITION| C((Condition))
   M -->|CAUSES| SE((SideEffect))
   M -->|INTERACTS_WITH| M
@@ -64,6 +68,14 @@ Exactly what someone wrote, kept before anyone tries to understand it. `state` i
 | `Outbox` | A message to the family: `kind`, `text`, `state` (`waiting`, `sending`, `sent`, `failed`, `withdrawn`). Its id stops repeats |
 
 `reminders_to` on the patient names who gets the reminders. Empty means the patient.
+
+## The medicine trail
+
+| Record | What it holds |
+|---|---|
+| `Prescription` | `doctor`, `date`, `confirmed_by`, and the photo's file type. Each `LISTS` link has the dose and timing as written |
+| `Doctor` | One per patient and name, so two families never share a doctor record |
+| `Question` | Only the answer to a question: `state` (`hidden`, `answered`, `open`) and `note`. The questions themselves are worked out each time |
 
 ## Entries in the care feed
 

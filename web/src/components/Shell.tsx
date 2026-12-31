@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState, type ReactNode } from 'react'
 import { Link, NavLink, useNavigate } from 'react-router-dom'
-import { Check, ChevronDown, FileText, History, Home, Network, Pill, Plus, UserRound } from 'lucide-react'
+import { Check, ChevronDown, FileText, History, Home, Network, Pill, Plus, Stethoscope, UserRound } from 'lucide-react'
 import { t } from '../i18n'
 import { firstName, useSession } from '../lib/session'
 import { ComposerSheet, useComposer } from './Composer'
@@ -160,6 +160,7 @@ const NAV = [
   { to: '/history', key: 'nav.history', icon: History },
   { to: '/medicines', key: 'nav.medicines', icon: Pill },
   { to: '/report', key: 'nav.report', icon: FileText },
+  { to: '/doctor', key: 'nav.doctor', icon: Stethoscope },
   { to: '/graph', key: 'nav.graph', icon: Network },
 ] as const
 

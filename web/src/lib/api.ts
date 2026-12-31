@@ -164,13 +164,49 @@ export interface Interaction {
   severity?: string
 }
 
-export interface PrescriptionData {
-  medication_name?: string | null
-  generic_name?: string | null
-  dosage?: string | null
-  frequency?: string | null
-  prescribing_doctor?: string | null
-  notes?: string | null
+/** What the AI saw on a photo. A draft: nothing is saved until a person confirms each line. */
+export interface PrescriptionDraft {
+  doctor: string
+  date: string
+  medicines: { name: string; strength: string; timing: string; unclear: boolean }[]
+}
+
+export interface PrescriptionLine {
+  name: string
+  written: string
+  dosage: string
+  timing: string
+  ingredient: string
+  list_code: string
+  confirmed?: boolean
+}
+
+export interface Prescription {
+  id: string
+  doctor: string
+  date: string
+  photo: string
+  confirmed_by: string
+  medicines: PrescriptionLine[]
+}
+
+export interface DoctorQuestion {
+  id: string
+  kind: string
+  title: string
+  question: string
+  chain: string[]
+  state: 'open' | 'hidden' | 'answered'
+  note: string
+}
+
+export interface DoctorPage {
+  questions: DoctorQuestion[]
+  prescriptions: number
+  nothing: string
+  reported: { name: string; times: number }[]
+  since: string
+  side_effects_note: string
 }
 
 export interface ReportData {
@@ -240,13 +276,29 @@ export const api = {
       (r) => r.timeline,
     ),
 
-  readPrescription: (file: File) => {
+  draftPrescription: (file: File) => {
     const body = new FormData()
     body.append('file', file)
-    return request<{ prescription_data: PrescriptionData }>('/api/upload/prescription', { method: 'POST', body }).then(
-      (r) => r.prescription_data,
-    )
+    return request<PrescriptionDraft>('/api/prescriptions/read', { method: 'POST', body })
   },
+  prescriptions: (id: string) =>
+    request<{ prescriptions: Prescription[] }>(`/api/patient/${encodeURIComponent(id)}/prescriptions`).then((r) => r.prescriptions),
+  savePrescription: (id: string, rx: { doctor: string; date: string; logged_by: string; medicines: PrescriptionLine[] }, photo?: File) => {
+    const body = new FormData()
+    body.append('prescription', JSON.stringify(rx))
+    if (photo) body.append('photo', photo)
+    return request(`/api/patient/${encodeURIComponent(id)}/prescriptions`, { method: 'POST', body })
+  },
+  removePrescription: (id: string, rx: string) =>
+    request(`/api/patient/${encodeURIComponent(id)}/prescriptions/${encodeURIComponent(rx)}`, { method: 'DELETE' }),
+  prescriptionPhoto: (id: string, rx: string) =>
+    `${API_BASE}/api/patient/${encodeURIComponent(id)}/prescriptions/${encodeURIComponent(rx)}/photo`,
+  doctorQuestions: (id: string) => request<DoctorPage>(`/api/patient/${encodeURIComponent(id)}/doctor-questions`),
+  setDoctorQuestion: (id: string, question: string, state: DoctorQuestion['state'], note: string, loggedBy: string) =>
+    request<DoctorPage>(`/api/patient/${encodeURIComponent(id)}/doctor-questions/${encodeURIComponent(question)}`, {
+      ...json({ state, note, logged_by: loggedBy }),
+      method: 'PUT',
+    }),
 
   report: (id: string, start: string, end: string) =>
     request<ReportData>('/api/report/generate?' + q({ patient_id: id, start_date: start, end_date: end, format: 'json' }), {

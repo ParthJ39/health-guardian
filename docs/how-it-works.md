@@ -43,6 +43,7 @@ flowchart LR
 | `backend/agents/guardian_agent.py` | One path for every message | Never raises; its status says what happened |
 | `backend/services/llm_service.py` | All OpenAI calls | Nothing clinical is decided here |
 | `backend/bot/` | Reminders, family messages, typed messages | Only `channel.py` knows about Telegram |
+| `backend/services/trail.py`, `backend/core/trail.py` | Prescriptions and the questions for the doctor | Shows differences, never says who is right |
 | `web/src/lib/care.ts` | What the Today screen shows and flags | Every flag can be explained in one sentence |
 
 ## What happens to a message
@@ -62,6 +63,8 @@ flowchart TD
 ```
 
 Details: [features/1-trustworthy-record.md](features/1-trustworthy-record.md).
+
+Questions for the doctor take a different path, with no AI: [features/6-medicine-trail.md](features/6-medicine-trail.md).
 
 ## The bot's threads
 
@@ -91,6 +94,7 @@ Everything is on **the patient's clock**, because the person reading may live ab
 | What breaks | What people see |
 |---|---|
 | OpenAI | The message is kept and marked "not read". Danger words still work. |
+| Reading a prescription photo | They are asked to type it in. Nothing is saved from a failed read. |
 | Neo4j | "Your message was not saved." Danger words still work. |
 | Telegram | Reminders are tried for an hour, then the dose is "not asked". Alerts are tried for 10 minutes, then the sender is told. |
 | The backend | The web app says it cannot reach it, and keeps the typed text. |

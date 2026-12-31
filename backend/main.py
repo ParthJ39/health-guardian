@@ -14,7 +14,9 @@ from backend.config import get_settings
 from backend.websocket_handler import get_connection_manager
 from backend.services.llm_service import get_llm_service
 from backend.services.neo4j_service import get_neo4j_service
+from backend.services.care import get_care
 from backend.services.care_store import get_care_store
+from backend.services.trail import get_trail
 from backend.core.clock import valid_zone
 from backend.models.patient import Patient, PatientUpdate
 from backend.models.symptom import SymptomCreate
@@ -25,6 +27,7 @@ from backend.api.chat import router as chat_router
 from backend.api.crud import router as crud_router
 from backend.api.contacts import router as contacts_router
 from backend.api.doses import router as doses_router
+from backend.api.trail import router as trail_router
 from backend.bot import runner as bot_runner
 
 # Configure logging
@@ -55,6 +58,7 @@ app.include_router(chat_router, prefix="/api", tags=["chat"])
 app.include_router(crud_router, prefix="/api", tags=["medicines and conditions"])
 app.include_router(doses_router, prefix="/api", tags=["doses"])
 app.include_router(contacts_router, prefix="/api", tags=["bot"])
+app.include_router(trail_router, prefix="/api", tags=["prescriptions and questions"])
 
 # Initialize services
 connection_manager = get_connection_manager()
@@ -375,7 +379,8 @@ async def generate_report(patient_id: str, start_date: str, end_date: str, forma
             symptoms=symptoms,
             timeline=timeline,
             start_date=start_date,
-            end_date=end_date
+            end_date=end_date,
+            for_doctor=await asyncio.to_thread(lambda: get_trail().questions(get_care().store.patient(patient_id)))
         )
         
         # Return PDF as download

@@ -16,6 +16,7 @@ export function t(key: MessageKey, vars?: Record<string, string | number>): stri
 export const fmt = {
   day: (d: Date) => d.toLocaleDateString(dateLocale, { weekday: 'short', day: 'numeric', month: 'short' }),
   longDay: (d: Date) => d.toLocaleDateString(dateLocale, { weekday: 'long', day: 'numeric', month: 'long' }),
+  date: (d: Date) => d.toLocaleDateString(dateLocale, { day: 'numeric', month: 'short', year: 'numeric' }),
   time: (d: Date) => d.toLocaleTimeString(dateLocale, { hour: '2-digit', minute: '2-digit', hour12: false }),
 }
 

@@ -91,3 +91,12 @@ class MemoryStore:
 
     def remove_entry(self, pid, entry_id):
         self._entries.pop((pid, entry_id), None)
+
+    def put_prescription(self, props, medicines):
+        self._nodes["Prescription", props["id"]] = copy.deepcopy({**props, "medicines": medicines})
+
+    def prescriptions(self, pid):
+        return sorted(self.find("Prescription", patient_id=pid), key=lambda p: (p["date"], p["at"]), reverse=True)
+
+    def remove_prescription(self, prescription_id):
+        self.delete("Prescription", prescription_id)

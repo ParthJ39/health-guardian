@@ -9,6 +9,7 @@ import { Today } from './screens/Today'
 import { History } from './screens/History'
 import { Medicines } from './screens/Medicines'
 import { Report } from './screens/Report'
+import { Doctor } from './screens/Doctor'
 import { CareGraph } from './screens/CareGraph'
 import { Profile } from './screens/Profile'
 import { AddPatient } from './screens/AddPatient'
@@ -50,6 +51,7 @@ function Routed() {
           <Route path="/history" element={<History />} />
           <Route path="/medicines" element={<Medicines />} />
           <Route path="/report" element={<Report />} />
+          <Route path="/doctor" element={<Doctor />} />
           <Route path="/graph" element={<CareGraph />} />
           <Route path="/profile" element={<Profile />} />
           <Route path="/new" element={<AddPatient />} />

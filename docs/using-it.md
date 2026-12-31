@@ -39,6 +39,12 @@ nothing was filled in from it.
 Everything logged, by day. "No reply" means a reminder went unanswered, not that the dose was missed. "Not asked" means no
 reminder reached anyone.
 
+## Doctor
+
+- **Add a prescription** from each doctor, by photo or typing. Check every line against the paper before saving.
+- The page lists **questions to ask**, with the facts behind each. After the visit, tap **Answered** and note what was said.
+- On a phone, open it from the Report page.
+
 ## Report
 
-Choose a period and prepare the summary, or download the PDF for the doctor. The summary is written by AI: check it first.
+Choose a period and prepare the summary, or download the PDF for the doctor. The PDF opens with the questions. The summary is written by AI: check it first.

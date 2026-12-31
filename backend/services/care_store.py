@@ -37,6 +37,7 @@ class CareStore:
         """Constraints, and a one-time repair of times saved before patients had a time zone."""
         for label in OWNED:
             self._run(f"CREATE CONSTRAINT {label.lower()}_id_unique IF NOT EXISTS FOR (n:{label}) REQUIRE n.id IS UNIQUE")
+        self._run("CREATE CONSTRAINT doctor_id_unique IF NOT EXISTS FOR (d:Doctor) REQUIRE d.id IS UNIQUE")
         self._run("CREATE INDEX dose_patient_status IF NOT EXISTS FOR (d:Dose) ON (d.patient_id, d.status)")
         self._run("CREATE INDEX dose_patient_date IF NOT EXISTS FOR (d:Dose) ON (d.patient_id, d.date)")
         tz = get_settings().default_timezone
@@ -127,6 +128,34 @@ class CareStore:
     def delete(self, label: str, node_id: str) -> None:
         assert label in OWNED
         self._run(f"MATCH (n:{label} {{id: $id}}) DETACH DELETE n", id=node_id)
+
+    # ---------- the medicine trail ----------
+
+    def put_prescription(self, props: Dict, medicines: List[Dict]) -> None:
+        """Doctor -WROTE-> Prescription -LISTS-> Medication. The dose written on it sits on LISTS, not on the shared medicine."""
+        self._run("""
+            MATCH (p:Patient {id: $pid})
+            CREATE (rx:Prescription) SET rx = $props
+            MERGE (p)-[:HAS_PRESCRIPTION]->(rx)
+            MERGE (d:Doctor {id: $doctor_id}) ON CREATE SET d.name = $doctor
+            MERGE (d)-[:WROTE]->(rx)
+            WITH rx
+            UNWIND $medicines AS line
+            MERGE (m:Medication {name: line.name})
+            CREATE (rx)-[r:LISTS]->(m) SET r = line
+        """, pid=props["patient_id"], props=props, doctor_id=props["doctor_id"], doctor=props["doctor"], medicines=medicines)
+
+    def prescriptions(self, patient_id: str) -> List[Dict]:
+        rows = self._run("""
+            MATCH (:Patient {id: $pid})-[:HAS_PRESCRIPTION]->(rx) OPTIONAL MATCH (rx)-[r:LISTS]->(:Medication)
+            WITH rx, r ORDER BY r.position
+            RETURN properties(rx) AS rx, [x IN collect(r) | properties(x)] AS medicines ORDER BY rx.date DESC, rx.at DESC
+        """, pid=patient_id)
+        return [{**r["rx"], "medicines": r["medicines"]} for r in rows]
+
+    def remove_prescription(self, prescription_id: str) -> None:
+        self._run("MATCH (rx:Prescription {id: $id}) OPTIONAL MATCH (d:Doctor)-[:WROTE]->(rx) DETACH DELETE rx "
+                  "WITH d WHERE d IS NOT NULL AND NOT (d)-[:WROTE]->() DELETE d", id=prescription_id)
 
     # ---------- entries shown in the care feed ----------
 

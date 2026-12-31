@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { useMutation } from '@tanstack/react-query'
 import { Download, Sparkles } from 'lucide-react'
 import { t } from '../i18n'
@@ -17,8 +18,6 @@ export function Report() {
   const [days, setDays] = useState(14)
   const name = firstName(patient)
 
-  // The backend treats end_date as midnight (known bug 13), so ask for tomorrow
-  // to include today's entries.
   const range = () => ({ start: isoDate(addDays(patientNow(), -days)), end: isoDate(patientNow()) })
 
   const report = useMutation({
@@ -63,6 +62,7 @@ export function Report() {
       <header className="page-head">
         <h1 className="h1">{t('report.title')}</h1>
         <p className="lead">{t('report.sub', { name, days })}</p>
+        <Link to="/doctor">{t('report.toDoctor')}</Link>
       </header>
 
       <div className="toolbar" style={{ marginBottom: 28 }}>

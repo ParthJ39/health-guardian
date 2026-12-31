@@ -11,7 +11,10 @@ from reportlab.lib.units import inch
 from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
 from datetime import datetime
 from typing import Dict, Any, List
+from xml.sax.saxutils import escape
 import io
+
+from backend.core.trail import nice_date
 
 
 class HealthReportGenerator:
@@ -44,6 +47,8 @@ class HealthReportGenerator:
             spaceBefore=12
         ))
         
+        self.styles.add(ParagraphStyle(name='Small', parent=self.styles['Normal'], fontSize=9, leading=12, textColor=colors.HexColor('#444444')))
+        
         # Footer style
         self.styles.add(ParagraphStyle(
             name='Footer',
@@ -60,7 +65,8 @@ class HealthReportGenerator:
         symptoms: List[Dict[str, Any]],
         timeline: List[Dict[str, Any]],
         start_date: str,
-        end_date: str
+        end_date: str,
+        for_doctor: Dict[str, Any] = None
     ) -> bytes:
         """Generate a complete health report PDF.
         
@@ -71,6 +77,7 @@ class HealthReportGenerator:
             timeline: Timeline events
             start_date: Report start date
             end_date: Report end date
+            for_doctor: Open questions, what is taken and what was reported; becomes the first page
             
         Returns:
             PDF bytes
@@ -79,6 +86,9 @@ class HealthReportGenerator:
         buffer = io.BytesIO()
         doc = SimpleDocTemplate(buffer, pagesize=letter)
         story = []
+        
+        if for_doctor:
+            story.extend(self._create_doctor_page(patient, for_doctor))
         
         # Add title
         title = Paragraph("Family Health Guardian<br/>Health Report", self.styles['CustomTitle'])
@@ -112,6 +122,26 @@ class HealthReportGenerator:
         buffer.close()
         
         return pdf_bytes
+    
+    def _create_doctor_page(self, patient: Dict[str, Any], data: Dict[str, Any]) -> List:
+        """One page to hand over: what to ask, what is taken, what was reported."""
+        text = lambda words, style='Normal': Paragraph(escape(words), self.styles[style])  # noqa: E731
+        elements = [text(f"For the doctor: {patient.get('name', '')}", 'Heading1'), text("Questions from the family", 'SectionHeader')]
+        waiting = [q for q in data["questions"] if q["state"] == "open"]
+        for n, q in enumerate(waiting, 1):
+            elements.append(Paragraph(f"<b>{n}. {escape(q['title'])}</b>{' ' + escape(q['question']) if q['question'] else ''}", self.styles['Normal']))
+            elements.extend(Paragraph(f"&nbsp;&nbsp;&nbsp;&nbsp;{escape(c)}", self.styles['Small']) for c in q["chain"])
+            elements.append(Spacer(1, 0.08*inch))
+        if not waiting:
+            elements.append(text(data["nothing"]))
+        elements.append(text("Taking now", 'SectionHeader'))
+        elements.extend(text(f"- {m}") for m in data["taking"] or ["Nothing recorded"])
+        elements.append(text(f"Reported since the last visit ({nice_date(data['since'])})" if data["since"] else "Reported in the last 30 days", 'SectionHeader'))
+        elements.extend(text(f"- {r['name']}, {r['times']} time{'s' if r['times'] > 1 else ''}") for r in data["reported"])
+        if not data["reported"]:
+            elements.append(text("Nothing recorded"))
+        elements += [Spacer(1, 0.2*inch), text("Made from what the family saved. It may be incomplete. " + data["side_effects_note"], 'Small'), PageBreak()]
+        return elements
     
     def _create_patient_section(
         self,

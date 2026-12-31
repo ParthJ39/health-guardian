@@ -2,6 +2,12 @@
 
 Newest first. Each milestone is only listed once its tests pass.
 
+## Milestone 6: the medicine trail (31 December 2026)
+
+- Save prescriptions from a photo or by typing. The AI only drafts; each line is checked by a person.
+- Questions for the doctor, each with the facts behind it, on their own page and as the first page of the PDF.
+- Screens checked on desktop and phone sizes with recorded answers.
+
 ## Milestones 3, 4 and 5: the bot (31 December 2026)
 
 - **Reminders** on Telegram, answered with one tap, by the patient or one helper. The person checks the list first.

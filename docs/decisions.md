@@ -14,6 +14,8 @@
 | No speech model | Every phone keyboard already has a microphone that types | Sending audio to another company |
 | Start from the strip, not the prescription | The strip shows what is really taken, and its name is printed | Uploading a prescription first |
 | The medicine list is loaded by each person | Its licence allows redistribution within India only | Shipping it in the repository |
+| A prescription photo is only a draft | The AI filled in a blurred line without marking it unclear | Saving what the AI read |
+| Differences become questions | The family can't know who is right, and neither can the app | Warnings that sound like a verdict |
 | Neo4j | The useful question is a chain: which doctor, which prescription, which medicine, which symptom | Plain tables answer one-step questions as well |
 | Hindi "nahi" never cancels a danger phrase | "Saans nahi aa rahi" means "can't breathe" | Treating it like English "no" |
 | One record per scheduled dose | Without it, "nobody answered" cannot be told apart from "not due" | Working it out from logs |
