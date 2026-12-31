@@ -204,8 +204,23 @@ class CareService:
         self.sync_doses(patient)
         return med
 
+    def confirm_again(self, patient: Dict) -> None:
+        """Someone new gets the reminders, so they check the whole list. Changes that were waiting apply now."""
+        for med in self.store.medicines(patient["id"]):
+            waiting = json.loads(med.get("pending") or "{}")
+            self.store.set_medicine(patient["id"], med["name"], {
+                **waiting, **({"effective_from": to_utc_text(self.now())} if waiting else {}),
+                "pending": "", "confirm": "pending", "confirm_asked": "", "changed_at": to_utc_text(self.now())})
+        self.sync_doses(patient)
+
+    @staticmethod
+    def contact_id(patient: Dict, name: str) -> str:
+        return f"{patient['id']}|{'' if name == patient['name'] else name}"
+
     def reminders_on(self, patient: Dict) -> bool:
-        return False  # replaced when someone can be connected
+        """Is someone connected who gets the reminders?"""
+        contact = self.store.get("Contact", self.contact_id(patient, patient.get("reminders_to") or patient["name"]))
+        return bool(contact) and contact["state"] == "active"
 
     # ---------- messages and entries ----------
 

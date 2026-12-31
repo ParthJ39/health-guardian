@@ -16,7 +16,7 @@ from backend.agents.prompts.system_prompts import GUARDIAN_SYSTEM_INSTRUCTION
 from backend.agents.tools.alert_checker import get_alert_checker
 from backend.config import get_settings
 from backend.core import doses as D
-from backend.core.danger import check_text, urgent_reply, worse, worst
+from backend.core.danger import RANK, check_text, urgent_reply, worse, worst
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +40,8 @@ class GuardianAgent:
             side_effects = get_neo4j_service().get_side_effects
         self.care, self.llm, self.side_effects = care, llm, side_effects
         self.alert_checker = get_alert_checker()
+        # Set when the bot runs: (patient_id, by, level, concern, message_id) -> what to tell the sender
+        self.alert_family: Optional[Callable[[str, str, str, str, str], str]] = None
 
     # ---------- steps 2 to 5 ----------
 
@@ -64,6 +66,9 @@ class GuardianAgent:
         text = message["text"]
         danger = worst(check_text(text))
         level = danger.level if danger else "low"
+        told = ""
+        if danger and danger.category != "suicide":
+            told = await self._alert(message, danger.level, danger.concern)  # before the AI: it may be slow or down
         try:
             entities = await self.llm.extract_entities(text)
         except Exception as e:
@@ -72,16 +77,43 @@ class GuardianAgent:
                 await asyncio.to_thread(self._mark_unread, message)
             except Exception:
                 logger.exception("Could not mark a message as unread")
-            return self._outcome("unread", level, danger, message=message)
+            return self._outcome("unread", level, danger, message=message, told=told)
+        private = self._private(message, entities)
+        if private:
+            await asyncio.to_thread(self.care.store.update, "Message", message["id"], {"state": "private"})
+            return self._outcome("private", private.level, private, message=message)
         try:
-            return await asyncio.to_thread(self._save, message, entities, level, danger)
+            out = await asyncio.to_thread(self._save, message, entities, level, danger)
         except Exception:
             logger.exception("Could not save the entries of a message")
-            return self._outcome("not_saved", level, danger, message=message)
+            return self._outcome("not_saved", level, danger, message=message, told=told)
+        # The AI's reading can raise the level, never lower it.
+        if out["level"] in ("high", "critical") and (not danger or out["level"] != danger.level) and out["concern"]:
+            told = await self._alert(message, out["level"], out["concern"]) or told
+        out["told"] = told
+        return out
+
+    async def _alert(self, message: Dict, level: str, concern: str) -> str:
+        if not self.alert_family:
+            return ""
+        try:
+            return await asyncio.to_thread(self.alert_family, message["patient_id"], message["by"], level, concern, message["id"])
+        except Exception:
+            logger.exception("Could not alert the family")
+            return "I could not tell your family. Please call someone who can be with you."
+
+    @staticmethod
+    def _private(message: Dict, entities: Dict):
+        """Suicidal thoughts told to the bot are shared with the family only after a yes, so nothing is logged."""
+        if message.get("channel") != "telegram":
+            return None
+        words = [s["name"] for s in entities.get("symptoms") or []] + [e["description"] for e in entities.get("events") or []]
+        return next((hit for w in words for hit in check_text(w) if hit.category == "suicide"), None)
 
     def _outcome(self, status: str, level: str, danger, message: Optional[Dict] = None, **more) -> Dict[str, Any]:
         return {"status": status, "level": level, "danger": danger, "message": message, "entities": {}, "logged": [], "saved": [],
-                "unclear": [], "unknown": [], "questions": [], "alerts": [], "side_effects": [], "medications": [], "conditions": [], **more}
+                "unclear": [], "unknown": [], "questions": [], "alerts": [], "side_effects": [], "medications": [], "conditions": [],
+                "concern": "", "told": "", **more}
 
     def _mark_unread(self, message: Dict) -> None:
         self.care.store.update("Message", message["id"], {
@@ -107,6 +139,9 @@ class GuardianAgent:
         for symptom in entities.get("symptoms") or []:
             alert = self.alert_checker.execute(symptom=symptom["name"], severity=symptom.get("severity"), context={})
             out["alerts"].append(alert)
+            if RANK[alert["alert_level"]] > RANK[out["level"]] and not any(
+                    h.category == "suicide" for h in check_text(symptom["name"])):
+                out["concern"] = symptom["name"].lower()
             out["level"] = worse(out["level"], alert["alert_level"])
             for med in meds:
                 if any(symptom["name"].lower() in effect.lower() for effect in self.side_effects(med["name"])):
@@ -121,6 +156,8 @@ class GuardianAgent:
         for event in entities.get("events") or []:
             kind = event["type"] if event["type"] in KNOWN_EVENTS else "note"
             severity = "high" if kind == "safety_incident" else "low"
+            if RANK[severity] > RANK[out["level"]]:
+                out["concern"] = "something unsafe at home"
             out["level"] = worse(out["level"], severity)
             care.log_event(patient, kind, event["description"], by, severity, message_id=mid, at=said_at)
             if kind == "question":
@@ -183,6 +220,9 @@ class GuardianAgent:
             alert = max(out["alerts"] or [{"alert_level": out["level"]}], key=lambda a: a["alert_level"] == out["level"])
             text = alert.get("recommendation") or f"Please contact your doctor today. If anyone is in danger, call {numbers}."
             yield {"type": "urgent", "data": {"level": out["level"], "category": "medical", "text": text}}
+
+        if out["told"]:
+            yield {"type": "notice", "data": {"text": out["told"]}}
 
         yield {"type": "metadata", "data": {
             "status": out["status"], "logged": out["logged"], "unclear": out["unclear"], "unknown": out["unknown"], "entities": out["entities"],

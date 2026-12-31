@@ -93,6 +93,17 @@ export function useDoses(id: string | undefined, from?: string, to?: string) {
   })
 }
 
+export function useContacts(id: string | undefined) {
+  return useQuery({ queryKey: ['contacts', id], queryFn: () => api.contacts(id!), enabled: !!id, refetchInterval: 15_000 })
+}
+
+/** The person who gets the reminders, once they have opened their link. */
+export function useReminderPerson(id: string | undefined) {
+  const { data } = useContacts(id)
+  const person = data?.people.find((p) => p.name === data.reminders_to)
+  return data?.enabled && person && person.state !== 'none' && person.state !== 'invited' ? person : undefined
+}
+
 export function useTimeline(id: string | undefined, days: number) {
   return useQuery({
     queryKey: ['timeline', id, days],

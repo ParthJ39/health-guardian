@@ -12,6 +12,9 @@ flowchart LR
   P -->|HAS_EVENT| E((Event))
   S -->|FROM| MSG
   E -->|FROM| MSG
+  P -->|REACHED_BY| CT((Contact))
+  P -->|HAS_PROMPT| PR((Prompt))
+  P -->|HAS_NOTICE| OB((Outbox))
   P -->|HAS_CONDITION| C((Condition))
   M -->|CAUSES| SE((SideEffect))
   M -->|INTERACTS_WITH| M
@@ -50,7 +53,17 @@ One record per scheduled dose. Its id is `patient|medicine|date|time`, so it can
 ## Message
 
 Exactly what someone wrote, kept before anyone tries to understand it. `state` is `saved`, `read`, `unread`,
-`failed` or `corrected`. Entries made from it carry its id, so "That's wrong" can remove them and keep the words.
+`unreadable`, `private` or `corrected`. Entries made from it carry its id, so "That's wrong" can remove them and keep the words.
+
+## Bot records
+
+| Record | What it holds |
+|---|---|
+| `Contact` | One person connected to one patient: `state`, `chat` (their Telegram chat), `updates` (`summary`, `hour`, `none`), `off` (the patient turned them off), `agreed_at`. A link's code is stored only as a hash |
+| `Prompt` | A bot message with buttons: `kind`, which doses or medicines it is about, and what it shows now. Deleted after 7 days |
+| `Outbox` | A message to the family: `kind`, `text`, `state` (`waiting`, `sending`, `sent`, `failed`, `withdrawn`). Its id stops repeats |
+
+`reminders_to` on the patient names who gets the reminders. Empty means the patient.
 
 ## Entries in the care feed
 

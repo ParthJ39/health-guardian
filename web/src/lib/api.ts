@@ -95,6 +95,20 @@ export type MedicationInput = Omit<Partial<Medication>, 'label' | 'schedule_text
   logged_by?: string
 }
 
+export interface ContactPerson {
+  name: string
+  is_patient: boolean
+  state: 'none' | 'invited' | 'pending' | 'active' | 'stopped' | 'blocked'
+  updates: 'summary' | 'hour' | 'none'
+  off: boolean
+}
+
+export interface ContactsInfo {
+  enabled: boolean
+  reminders_to: string
+  people: ContactPerson[]
+}
+
 export interface ListedMedicine {
   code: string
   brand: string
@@ -207,6 +221,14 @@ export const api = {
       (r) => r.side_effects ?? [],
     ),
   interaction: (a: string, b: string) => request<Interaction>(`/api/medication/interactions?` + q({ med1: a, med2: b })),
+
+  contacts: (id: string) => request<ContactsInfo>(`/api/patient/${encodeURIComponent(id)}/contacts`),
+  contactLink: (id: string, name: string) =>
+    request<{ link: string; expires: string }>(`/api/patient/${encodeURIComponent(id)}/contacts/link`, json({ name })),
+  setRemindersTo: (id: string, name: string) =>
+    request<ContactsInfo>(`/api/patient/${encodeURIComponent(id)}/contacts/reminders`, { ...json({ name }), method: 'PUT' }),
+  disconnectContact: (id: string, name: string) =>
+    request<ContactsInfo>(`/api/patient/${encodeURIComponent(id)}/contacts/disconnect`, json({ name })),
 
   addCondition: (id: string, name: string) =>
     request(`/api/patient/${encodeURIComponent(id)}/conditions`, json({ name })),

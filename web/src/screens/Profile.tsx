@@ -5,6 +5,7 @@ import { t, type MessageKey } from '../i18n'
 import { api, type Patient } from '../lib/api'
 import { firstName, useSession } from '../lib/session'
 import { USUAL_TIMES } from '../components/MedicineForm'
+import { Connections } from '../components/Connections'
 import { Avatar, ErrorNotice, Loading, errorText } from '../components/ui'
 
 export function Profile() {
@@ -27,6 +28,7 @@ export function Profile() {
   const saved = () => {
     void refresh()
     void qc.invalidateQueries({ queryKey: ['patients'] })
+    void qc.invalidateQueries({ queryKey: ['contacts', patientId] })
   }
   const addPerson = useMutation({
     mutationFn: (care_circle: string[]) => api.updatePatient(patientId!, { care_circle }),
@@ -106,6 +108,8 @@ export function Profile() {
               </button>
             </form>
           </section>
+
+          <Connections />
 
           <section className="panel" aria-labelledby="pcond" style={{ gridColumn: '1 / -1' }}>
             <h2 className="h2" id="pcond" style={{ marginBottom: 8 }}>

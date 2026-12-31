@@ -4,7 +4,7 @@ import { CircleAlert, Clock, Pencil, Plus, TriangleAlert } from 'lucide-react'
 import { t } from '../i18n'
 import { api, type Medication } from '../lib/api'
 import { describeSchedule, matchesEffect } from '../lib/care'
-import { firstName, useMedications, useSession, useSideEffects, useTimeline } from '../lib/session'
+import { firstName, useMedications, useReminderPerson, useSession, useSideEffects, useTimeline } from '../lib/session'
 import { MedicineForm } from '../components/MedicineForm'
 import { Dialog, ErrorNotice, Loading } from '../components/ui'
 
@@ -107,6 +107,7 @@ export function Medicines() {
 function MedCard({ med, effects, recent, patientId }: { med: Medication; effects: string[]; recent: string[]; patientId: string }) {
   const qc = useQueryClient()
   const { loggingAs } = useSession()
+  const reminded = useReminderPerson(patientId)
   const [confirm, setConfirm] = useState(false)
   const [editing, setEditing] = useState(false)
   const pending = med.pending ? { ...med, ...JSON.parse(med.pending) } : undefined
@@ -128,7 +129,7 @@ function MedCard({ med, effects, recent, patientId }: { med: Medication; effects
         <h2 className="med-name">{med.label ?? med.name}</h2>
         {med.dosage && <span className="med-dose">{med.dosage}</span>}
       </div>
-      {med.confirm && med.confirm !== 'yes' && (
+      {med.confirm && med.confirm !== 'yes' && (reminded || med.confirm !== 'pending') && (
         <p className={`notice${med.confirm.endsWith('disputed') ? ' notice--error' : ''}`}>
           {med.confirm.endsWith('disputed') ? <CircleAlert size={18} aria-hidden="true" /> : <Clock size={18} aria-hidden="true" />}
           <span>

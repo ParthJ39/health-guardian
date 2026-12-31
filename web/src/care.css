@@ -142,3 +142,24 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+.list li.connection {
+  display: grid;
+  align-items: stretch;
+  align-content: center;
+  gap: 8px;
+  padding: 8px 0;
+}
+.connection-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+.connection-link {
+  align-items: center;
+  justify-content: space-between;
+}
+.connection-link a {
+  overflow-wrap: anywhere;
+}

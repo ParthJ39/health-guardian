@@ -5,7 +5,7 @@ import { CalendarHeart, Check, CircleAlert, Clock, Ellipsis, Leaf } from 'lucide
 import { fmt, t, type MessageKey } from '../i18n'
 import { api, type DoseAnswer, type DoseRecord } from '../lib/api'
 import { buildAttention, buildSlots, isAnswered, lastUpdate, nextSlot, slotLabel, type AttentionItem, type Slot } from '../lib/care'
-import { firstName, useDoses, useMedications, useSession, useSideEffects, useTimeline } from '../lib/session'
+import { firstName, useDoses, useMedications, useReminderPerson, useSession, useSideEffects, useTimeline } from '../lib/session'
 import { addDays, agoLabel, isSameDay, parseStamp, patientNow, whenLabel } from '../lib/time'
 import { CareFeed } from '../components/Feed'
 import { WhyChip } from '../components/Why'
@@ -27,6 +27,7 @@ export function Today() {
   const timeline = useTimeline(patientId, 30)
   const doses = useDoses(patientId)
   const effects = useSideEffects(meds.data)
+  const reminded = useReminderPerson(patientId)
   const now = useNow()
   const [showAll, setShowAll] = useState(false)
 
@@ -93,6 +94,15 @@ export function Today() {
               void doses.refetch()
             }}
           />
+        )}
+
+        {reminded && (reminded.state === 'stopped' || reminded.state === 'blocked') && (
+          <p className="notice notice--error" role="status">
+            <CircleAlert size={18} aria-hidden="true" />
+            <span>
+              {t('today.unreachable', { name: reminded.name })} <Link to="/profile">{t('today.unreachable.fix')}</Link>
+            </span>
+          </p>
         )}
 
         {!loading && (

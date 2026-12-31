@@ -10,7 +10,7 @@ Built for GDG Hack Mumbai 2026. Open source, and run on your own computer.
 
 > **This is not a medical device.** It never diagnoses and never advises starting, stopping or changing a medicine. It
 > is not an emergency service. Use invented patients only: there is no login yet, and consent and privacy are not
-> designed.
+> designed. Telegram and OpenAI see the messages people write.
 
 ## Read more
 
@@ -61,6 +61,10 @@ You need Python 3.12 or newer (tested on 3.14), Node 22 or newer, [Neo4j Desktop
    python data/import_medicines.py --download
    ```
 
+6. Optional: the reminder bot. In Telegram, open [@BotFather](https://t.me/BotFather), send `/newbot`, choose a name, and copy the
+   token it gives you into `.env` as `TELEGRAM_BOT_TOKEN`. **Keep it secret:** whoever has it controls the bot. Restart the
+   backend, then connect people on the About page ([how](docs/using-it.md#telegram)).
+
 ## Run
 
 In one terminal, the backend:
@@ -77,7 +81,7 @@ npm --prefix web run dev
 
 Open http://localhost:8501. The API describes itself at http://localhost:8010/docs.
 
-Run only **one** backend at a time, and keep it on `127.0.0.1` (the default): there is no login, so anyone who can reach
+Reminders go out only while the backend runs and the computer is awake. Run only **one** backend at a time, and keep it on `127.0.0.1` (the default): there is no login, so anyone who can reach
 it can read and change everything.
 
 ## Settings (`.env`)
@@ -86,6 +90,7 @@ it can read and change everything.
 |---|---|---|
 | `NEO4J_URI`, `NEO4J_USER`, `NEO4J_PASSWORD` | Your database | `bolt://localhost:7687`, `neo4j`, none |
 | `OPENAI_API_KEY`, `OPENAI_MODEL` | Reads messages and writes chat replies | none, `gpt-6-luna` |
+| `TELEGRAM_BOT_TOKEN` | The reminder bot. Empty: everything else still works | none |
 | `EMERGENCY_NUMBERS` | Shown whenever something sounds urgent | `112 or 108` |
 | `DEFAULT_TIMEZONE` | For patients without their own time zone | `Asia/Kolkata` |
 

@@ -19,6 +19,15 @@ Have the strips in your hand, or call your parent and ask them to read the names
 **Edit** changes the time, the strength or the brand. Set the usual times for morning, afternoon, evening and night once, on
 the person's About page.
 
+## Telegram
+
+1. On the About page, choose who gets the reminders.
+2. Make a link for each person and send it to them. They open it and tap **Start**, then **I agree**.
+3. The person who gets the reminders checks the medicine list and taps **Yes, that's right**.
+
+In the bot: tap the buttons, or write in your own words. `/family` (patient) or `/settings` (family) changes who hears what,
+`/help` explains, and `/stop` disconnects.
+
 ## Log an update
 
 Write what happened, in English or Hindi: *"Papa felt dizzy after breakfast, BP 140/90"*. On a phone, tap the microphone on

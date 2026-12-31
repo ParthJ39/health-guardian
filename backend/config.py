@@ -34,6 +34,9 @@ class Settings(BaseSettings):
     # Used for patients who have no time zone of their own.
     default_timezone: str = os.getenv("DEFAULT_TIMEZONE", "Asia/Kolkata")
 
+    # The bot. Empty: the app runs without it.
+    telegram_bot_token: str = os.getenv("TELEGRAM_BOT_TOKEN", "")
+
     # OpenAI
     openai_api_key: str = os.getenv("OPENAI_API_KEY", "")
     openai_model: str = os.getenv("OPENAI_MODEL", "")

@@ -133,3 +133,14 @@ def test_search_route_answers_with_or_without_the_list(client):
 def test_usual_times_must_be_times(client, pid):
     assert client.put(f"/api/patient/{pid}", json={"usual_times": ["07:30", "13:00", "20:00", "22:00"]}).status_code == 200
     assert client.put(f"/api/patient/{pid}", json={"usual_times": ["7", "13:00", "20:00", "22:00"]}).status_code == 422
+
+
+def test_connecting_people(client, pid):
+    data = client.get(f"/api/patient/{pid}/contacts").json()
+    assert [(p["name"], p["is_patient"], p["state"]) for p in data["people"]] == [("Test Person", True, "none"), ("Linda", False, "none")]
+    assert data["reminders_to"] == "Test Person"
+    assert client.put(f"/api/patient/{pid}/contacts/reminders", json={"name": "Linda"}).json()["reminders_to"] == "Linda"
+    assert client.put(f"/api/patient/{pid}/contacts/reminders", json={"name": "Nobody"}).status_code == 400
+    r = client.post(f"/api/patient/{pid}/contacts/link", json={"name": "Linda"})
+    assert r.status_code == 409 and "TELEGRAM_BOT_TOKEN" in r.json()["detail"]  # no bot runs in tests
+    assert client.post(f"/api/patient/{pid}/contacts/disconnect", json={"name": "Linda"}).status_code == 404

@@ -2,6 +2,15 @@
 
 Newest first. Each milestone is only listed once its tests pass.
 
+## Milestones 3, 4 and 5: the bot (31 December 2026)
+
+- **Reminders** on Telegram, answered with one tap, by the patient or one helper. The person checks the list first.
+- **Family updates:** an evening summary, an optional message about unanswered reminders, urgent alerts, and honest news when
+  an alert does not get through. The web chat alerts the family too.
+- **Typed messages** in English and Hindi, repeated back with "That's wrong". Unread ones are tried again.
+- **Web app:** connect people, choose who gets reminders, and a warning when reminders are not getting through.
+- Checked with a fake Telegram and a seven-day run on a fake clock. **Not yet tried with a real bot and real phones.**
+
 ## Milestone 2: entering medicines (31 December 2026)
 
 - Search about 93,000 Indian brands by typing a few letters (each person loads the list themselves).

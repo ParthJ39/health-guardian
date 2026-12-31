@@ -23,7 +23,9 @@ from backend.models.event import EventCreate
 # Import chat router
 from backend.api.chat import router as chat_router
 from backend.api.crud import router as crud_router
+from backend.api.contacts import router as contacts_router
 from backend.api.doses import router as doses_router
+from backend.bot import runner as bot_runner
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
@@ -52,6 +54,7 @@ app.add_middleware(
 app.include_router(chat_router, prefix="/api", tags=["chat"])
 app.include_router(crud_router, prefix="/api", tags=["medicines and conditions"])
 app.include_router(doses_router, prefix="/api", tags=["doses"])
+app.include_router(contacts_router, prefix="/api", tags=["bot"])
 
 # Initialize services
 connection_manager = get_connection_manager()
@@ -408,12 +411,14 @@ async def startup_event():
     logger.info(f"OpenAI Model: {settings.openai_model}")
     logger.info(f"Neo4j URI: {settings.neo4j_uri}")
     logger.info("=" * 50)
+    bot_runner.start(asyncio.get_running_loop())
 
 
 @app.on_event("shutdown")
 async def shutdown_event():
     """Application shutdown event."""
     logger.info("Shutting down Family Health Guardian API")
+    bot_runner.stop()
     neo4j_service.close()
     logger.info("Neo4j connection closed")
 

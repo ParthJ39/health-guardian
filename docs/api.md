@@ -19,7 +19,7 @@ Replies arrive in this order. Each is one JSON object with a `type`:
 |---|---|---|
 | `urgent` | Danger words found, or triage says high. Sent before anything else when words match | `level`, `text` |
 | `metadata` | Once | `status` (`saved`, `unread`, `not_saved`), `logged`, `unclear`, `unknown`, `message_id` |
-| `notice` | A dose could not be matched, or a medicine is not on the list | `text` |
+| `notice` | The family was alerted (or nobody could be), a dose could not be matched, or a medicine is not on the list | `text` |
 | `content` | The reply, in pieces | `chunk` |
 | `end` | Always last | |
 
@@ -65,6 +65,15 @@ Only show "saved" when `status` is `saved`. `POST /api/chat` does the same in on
 ```
 
 `repeat` is `daily`, `weekdays` (with `weekdays`, 0 is Monday) or `as_needed`.
+
+## The bot
+
+| Route | Does |
+|---|---|
+| `GET /api/patient/{id}/contacts` | `enabled`, `reminders_to`, and each person's `state`: `none`, `invited`, `pending`, `active`, `stopped`, `blocked` |
+| `POST /api/patient/{id}/contacts/link` | `{"name": "Linda"}` gives `{"link", "expires"}`. 409 without a bot token, 502 if Telegram can't be reached |
+| `PUT /api/patient/{id}/contacts/reminders` | `{"name": "Linda"}` chooses the one person who gets the reminders |
+| `POST /api/patient/{id}/contacts/disconnect` | `{"name": "Linda"}` stops all messages to them |
 
 ## Records and report
 

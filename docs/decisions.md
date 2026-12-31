@@ -7,6 +7,10 @@
 | Clinical decisions are plain code | They can be read, tested and explained. AI output cannot | Letting the AI judge severity |
 | Telegram first, WhatsApp later | Free, no company account, works from a laptop | WhatsApp needs a business account and a public address |
 | The bot runs inside the backend | One program for a family to run | A separate service |
+| Bot replies are fixed sentences | Predictable, instant, and easy to check and translate | Letting the AI write them |
+| The patient can turn any relative off | It is their health | The family deciding |
+| Suicidal thoughts are shared only after a yes | A relative may not be safe to tell | Alerting automatically |
+| The family alert does not copy the words | The concern is enough to act on | Forwarding the message |
 | No speech model | Every phone keyboard already has a microphone that types | Sending audio to another company |
 | Start from the strip, not the prescription | The strip shows what is really taken, and its name is printed | Uploading a prescription first |
 | The medicine list is loaded by each person | Its licence allows redistribution within India only | Shipping it in the repository |
