@@ -178,7 +178,7 @@ class Conversation:
             return self._command(contact, text.split()[0].split("@")[0].lower())
         if danger and danger.category == "suicide":
             return self._ask_consent(contact, danger.concern)
-        message = self.care.keep_message(contact["patient_id"], text, contact["name"], "telegram", incoming.id)
+        message = self.care.keep_message(contact["patient_id"], text, contact["name"], "telegram", incoming.id, incoming.sent)
         if message:
             self._reading.add(message["id"])
             self.later(self._read, contact, message)
@@ -194,7 +194,7 @@ class Conversation:
     def _read(self, contact: Dict, message: Dict, retry: bool = False) -> None:
         try:
             out = self.run(self.agent.read(message))
-            if retry and out["status"] == "unread":
+            if retry and out["status"] in ("unread", "not_saved"):
                 return self._still_unread(contact, message)
             self._reply(contact, out, T.RETRIED.format(text=message["text"][:200]) if retry else "")
         except Exception:
@@ -219,6 +219,8 @@ class Conversation:
         lines = [T.saved(out["saved"])] if out["saved"] else []
         if out["unknown"]:
             lines.append(T.unknown(out["unknown"]))
+        if out["others"]:
+            lines.append(T.SOMEONE_ELSE)
         if out["questions"]:
             lines.append(T.QUESTION)
         if lines or not out["unclear"]:

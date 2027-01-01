@@ -79,11 +79,21 @@ class MemoryStore:
     def delete(self, label, node_id):
         self._nodes.pop((label, node_id), None)
 
+    def save_dose(self, dose, entry):
+        line = self.entry_step("Event", dose["patient_id"], entry) if entry else None  # may fail: then nothing is saved
+        self._nodes["Dose", dose["id"]].update(copy.deepcopy(dose))
+        self._entries.pop((dose["patient_id"], f"dose:{dose['id']}"), None)
+        if line:
+            self._entries[dose["patient_id"], entry["id"]] = line
+
     def put_entry(self, label, pid, props):
+        self._entries[pid, props["id"]] = self.entry_step(label, pid, props)
+
+    def entry_step(self, label, pid, props):
         props = copy.deepcopy(props)
         if isinstance(props.get("metadata"), dict):
             props["metadata"] = json.dumps(props["metadata"])
-        self._entries[pid, props["id"]] = {**props, "kind": label}
+        return {**props, "kind": label}
 
     def entries(self, pid, **equal):
         return sorted((copy.deepcopy(e) for (p, _), e in self._entries.items() if p == pid and all(e.get(k) == v for k, v in equal.items())),

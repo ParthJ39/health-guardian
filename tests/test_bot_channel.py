@@ -63,12 +63,13 @@ def test_reading_updates_and_moving_on():
         {"update_id": 11, "message": {"message_id": 2, "chat": {"id": 5, "type": "private"}, "voice": {}}},
         {"update_id": 12, "message": {"message_id": 3, "chat": {"id": -9, "type": "group"}, "text": "hello"}},
         {"update_id": 13, "callback_query": {"id": "q1", "data": "p:1:taken", "message": {"message_id": 4, "chat": {"id": 5}}}},
+        {"update_id": 15, "message": {"message_id": 5, "date": 1798684800, "chat": {"id": 5, "type": "private"}, "text": "late"}},
         {"update_id": 14, "my_chat_member": {"chat": {"id": 5}, "new_chat_member": {"status": "kicked"}}},
     ]
     ch, calls = channel({"ok": True, "result": updates})
     got = ch.poll(0)
-    assert [(i.kind, i.text or i.data) for _, i in got] == [("start", "abc"), ("voice", ""), ("tap", "p:1:taken"), ("blocked", "")]
+    assert [(i.kind, i.text or i.data) for _, i in got] == [("start", "abc"), ("voice", ""), ("tap", "p:1:taken"), ("text", "late"), ("blocked", "")]
     for number, _ in got:
         ch.done(number)
     ch.poll(0)
-    assert calls[1][1]["offset"] == 15 and got[0][1].id == "123-10"
+    assert calls[1][1]["offset"] == 16 and got[3][1].sent.isoformat() == "2026-12-31T02:40:00+00:00" and got[0][1].id == "123-10"

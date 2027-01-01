@@ -33,6 +33,8 @@ class ExtractedSymptom(BaseModel):
 class ExtractedMedication(BaseModel):
     name: str
     action: Literal["taking", "took", "missed", "forgot", "mentioned"]
+    when: Literal["today", "yesterday", "other"]
+    person: Literal["he", "she", "sender", "not_said"]
 
 
 class ExtractedEvent(BaseModel):
@@ -66,12 +68,17 @@ or mix of languages (for example Hindi in Latin script).
 
 - Only extract what the user reports. Do not infer symptoms or diagnoses.
 - Write symptom names in plain English, lower case (for example "dizziness").
-- Keep medication names as the user wrote them.
+- Keep medication names as the user wrote them, but always in Latin letters.
 - severity: use the user's wording. If none is given, use "moderate".
 - context: when or how it happened, or an empty string.
 - Do not extract symptoms the user says they do not have.
 - medications action: "took" only when a dose was taken ("le li", "kha li"). "taking" means they are on
-  it in general. "missed" or "forgot" only when a dose was not taken.
+  it in general. "missed" or "forgot" only when a dose was not taken. "Not yet" is "mentioned": it may still be taken.
+- medications person: who the dose was for. "he" for a man ("Papa", "Dad", "uncle"), "she" for a woman ("Mummy", "Mom"),
+  "sender" for the writer's own dose ("I took my tablet", "maine le li"), "not_said" if the words do not show it ("took it", "le li").
+  If a message is about several people, list each person's medicine separately.
+- medications when: the day the dose was for. "today" if no day is given. "yesterday" for yesterday or last night ("kal",
+  "kal raat" with a past verb). "other" for any other day, or if you cannot tell which day.
 - If a dose was taken but no medicine is named ("took my tablets", "dawai le li"), use the name "medicines".
 - events: "measurement" for readings such as blood pressure; "question" for anything they ask about
   health or medicines; "safety_incident" for falls, wandering, leaving the gas or door open;

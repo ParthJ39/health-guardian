@@ -7,7 +7,7 @@ import re
 from datetime import date, datetime, timedelta
 from typing import Dict, List, Optional
 
-from backend.core.clock import from_text, local_day, local_moment, to_utc_text
+from backend.core.clock import day_before, from_text, local_day, local_moment, to_utc_text
 
 WAITING, TAKEN, NOT_SURE, SKIPPED, NO_REPLY, NOT_ASKED = (
     "waiting", "taken", "not_sure", "skipped", "no_reply", "not_asked")
@@ -114,12 +114,39 @@ def is_generic(name: str) -> bool:
     return re.sub(r"^(my|his|her|the|all|morning|evening|night|afternoon) ", "", _key(name)) in GENERIC_NAMES or _key(name) in GENERIC_NAMES
 
 
-def candidates(doses: List[Dict], now: datetime) -> List[Dict]:
-    """Unanswered doses a message could be about: the last 24 hours, or due within 90 minutes."""
+def about_patient(patient: Dict, by: str, person: str) -> bool:
+    """Is the person a dose was reported for the patient? Only a clear mismatch says no.
+
+    `person` is he, she, sender ("I took mine") or not_said. Someone else of the same gender can't be told apart.
+    """
+    if person == "sender":
+        return not by or by == patient["name"]
+    gender = (patient.get("gender") or "").lower()
+    return not (person == "she" and gender == "male" or person == "he" and gender == "female")
+
+
+def was_open(dose: Dict, at: datetime, message_id: str = "") -> bool:
+    """Had nobody answered this dose at that moment? A message can be read long after it was written.
+
+    A dose this same message already answered counts as open, so reading it again finds the same dose.
+    """
+    return (dose["status"] in UNANSWERED or bool(dose.get("answered_at")) and from_text(dose["answered_at"]) > at
+            or bool(message_id) and dose.get("message_id") == message_id)
+
+
+def candidates(doses: List[Dict], at: datetime, message_id: str = "") -> List[Dict]:
+    """Doses that were open when a message was written: due in the 24 hours before it, or within 90 minutes after."""
     return sorted(
-        (d for d in doses if d["status"] in UNANSWERED and now - ANSWER_WINDOW <= from_text(d["due"]) <= now + EARLY_WINDOW),
+        (d for d in doses if was_open(d, at, message_id) and at - ANSWER_WINDOW <= from_text(d["due"]) <= at + EARLY_WINDOW),
         key=lambda d: d["due"],
     )
+
+
+def day_words(day: str, today: str) -> str:
+    """' yesterday' or ' on 31 December'. Nothing for today."""
+    if day == today:
+        return ""
+    return " yesterday" if day == day_before(today) else f" on {date.fromisoformat(day).strftime('%-d %B')}"
 
 
 def can_answer(dose: Dict, now: datetime) -> bool:

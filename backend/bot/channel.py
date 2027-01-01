@@ -5,6 +5,7 @@ Another app (WhatsApp) would be another class with the same methods.
 
 import logging
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import List, Optional, Tuple
 
 import httpx
@@ -33,6 +34,7 @@ class Incoming:
     text: str = ""
     data: str = ""
     message: str = ""  # the message a tapped button belongs to
+    sent: Optional[datetime] = None  # when it was written; it can reach us hours later
 
 
 class TelegramChannel:
@@ -126,8 +128,9 @@ class TelegramChannel:
         if not m or m["chat"].get("type") != "private":
             return None  # groups are ignored: health messages belong in a private chat
         chat, text = str(m["chat"]["id"]), m.get("text", "")
+        sent = datetime.fromtimestamp(m["date"], timezone.utc) if m.get("date") else None
         if text.startswith("/start"):
             return Incoming(uid, chat, "start", text=text[6:].strip())
         if text:
-            return Incoming(uid, chat, "text", text=text)
+            return Incoming(uid, chat, "text", text=text, sent=sent)
         return Incoming(uid, chat, "voice" if ("voice" in m or "audio" in m or "video_note" in m) else "other", text=m.get("caption", ""))

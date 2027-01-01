@@ -19,7 +19,7 @@ Replies arrive in this order. Each is one JSON object with a `type`:
 |---|---|---|
 | `urgent` | Danger words found, or triage says high. Sent before anything else when words match | `level`, `text` |
 | `metadata` | Once | `status` (`saved`, `unread`, `not_saved`), `logged`, `unclear`, `unknown`, `message_id` |
-| `notice` | The family was alerted (or nobody could be), a dose could not be matched, or a medicine is not on the list | `text` |
+| `notice` | The family was alerted (or nobody could be), a dose could not be matched or sounds like someone else's, or a medicine is not on the list | `text` |
 | `content` | The reply, in pieces | `chunk` |
 | `end` | Always last | |
 

@@ -56,6 +56,14 @@ flowchart TD
   H --> I[Reply]
 ```
 
+A message marks a dose only when all of this is clear:
+
+- **Which dose.** If more than one could match, it asks.
+- **Which day.** "Yesterday" is matched with yesterday's doses. A message that is read late counts for the time it was written.
+- **Whose.** "Mummy took hers" never marks Papa's dose. Two people of the same gender can't be told apart this way.
+
+A dose and its line in the history are saved together, or not at all.
+
 Questions for the doctor take a different path, with no AI: plain rules in `backend/core/trail.py` compare the saved
 prescriptions with what is really taken.
 

@@ -7,7 +7,7 @@ interface has an in-memory twin in tests/fakes.py, so rules and timing are teste
 import json
 import logging
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 from backend.config import get_settings
 from backend.core.clock import local_day, zone
@@ -21,6 +21,7 @@ OWNED = {
     "Outbox": "HAS_NOTICE", "Prescription": "HAS_PRESCRIPTION", "Question": "HAS_QUESTION",
 }
 ENTRY_LABELS = {"Symptom": "EXPERIENCED", "Event": "HAS_EVENT"}
+REMOVE_ENTRY = "MATCH (:Patient {id: $pid})-[:HAS_EVENT|EXPERIENCED]->(n {id: $id}) DETACH DELETE n"
 
 
 class CareStore:
@@ -30,6 +31,14 @@ class CareStore:
     def _run(self, query: str, **params) -> List[Dict[str, Any]]:
         with self.neo4j.driver.session() as session:
             return [serialize_neo4j_types(r.data()) for r in session.run(query, **params)]
+
+    def _run_together(self, steps: Callable[[], Iterator[Tuple[str, Dict]]]) -> None:
+        """Several queries in one transaction: all of them happen, or none."""
+        def work(tx):
+            for query, params in steps():
+                tx.run(query, **params).consume()
+        with self.neo4j.driver.session() as session:
+            session.execute_write(work)
 
     # ---------- setup ----------
 
@@ -129,6 +138,16 @@ class CareStore:
         assert label in OWNED
         self._run(f"MATCH (n:{label} {{id: $id}}) DETACH DELETE n", id=node_id)
 
+    def save_dose(self, dose: Dict, entry: Optional[Dict]) -> None:
+        """A dose and its line in the care feed, together. No entry removes the line."""
+        def steps():
+            yield "MATCH (d:Dose {id: $id}) SET d += $dose", {"id": dose["id"], "dose": dose}
+            if entry:
+                yield self.entry_step("Event", dose["patient_id"], entry)
+            else:
+                yield REMOVE_ENTRY, {"pid": dose["patient_id"], "id": f"dose:{dose['id']}"}
+        self._run_together(steps)
+
     # ---------- the medicine trail ----------
 
     def put_prescription(self, props: Dict, medicines: List[Dict]) -> None:
@@ -161,12 +180,16 @@ class CareStore:
 
     def put_entry(self, label: str, patient_id: str, props: Dict) -> None:
         """Create or replace a Symptom or Event. `timestamp` must carry its offset."""
+        query, params = self.entry_step(label, patient_id, props)
+        self._run(query, **params)
+
+    def entry_step(self, label: str, patient_id: str, props: Dict) -> Tuple[str, Dict]:
         rel = ENTRY_LABELS[label]
         props = {**props}
         stamp = props.pop("timestamp")
         if isinstance(props.get("metadata"), dict):
             props["metadata"] = json.dumps(props["metadata"])
-        self._run(f"""
+        return f"""
             MATCH (p:Patient {{id: $pid}})
             MERGE (n:{label} {{id: $id}})
             SET n = $props, n.timestamp = datetime($stamp)
@@ -174,7 +197,7 @@ class CareStore:
             WITH n
             OPTIONAL MATCH (m:Message {{id: $message_id}})
             FOREACH (_ IN CASE WHEN m IS NULL THEN [] ELSE [1] END | MERGE (n)-[:FROM]->(m))
-        """, pid=patient_id, id=props["id"], props=props, stamp=stamp, message_id=props.get("message_id") or "")
+        """, {"pid": patient_id, "id": props["id"], "props": props, "stamp": stamp, "message_id": props.get("message_id") or ""}
 
     def entries(self, patient_id: str, **equal) -> List[Dict]:
         where = " AND ".join(f"n.{k} = $eq.{k}" for k in equal)
@@ -183,7 +206,7 @@ class CareStore:
             "RETURN properties(n) AS n, labels(n)[0] AS kind ORDER BY n.timestamp", pid=patient_id, eq=equal)]
 
     def remove_entry(self, patient_id: str, entry_id: str) -> None:
-        self._run("MATCH (:Patient {id: $pid})-[:HAS_EVENT|EXPERIENCED]->(n {id: $id}) DETACH DELETE n", pid=patient_id, id=entry_id)
+        self._run(REMOVE_ENTRY, pid=patient_id, id=entry_id)
 
 
 _store: Optional[CareStore] = None

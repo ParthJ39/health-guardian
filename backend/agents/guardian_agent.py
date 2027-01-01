@@ -16,6 +16,7 @@ from backend.agents.prompts.system_prompts import GUARDIAN_SYSTEM_INSTRUCTION
 from backend.agents.tools.alert_checker import get_alert_checker
 from backend.config import get_settings
 from backend.core import doses as D
+from backend.core.clock import local_day
 from backend.core.danger import RANK, check_text, urgent_reply, worse, worst
 
 logger = logging.getLogger(__name__)
@@ -23,6 +24,8 @@ logger = logging.getLogger(__name__)
 NOT_SAVED = "Your message was not saved, because the health record can't be reached right now. Please try again in a few minutes."
 UNREAD = "I've kept your message but couldn't read it. Please try again, or mark it on the Today screen."
 SAVED_NO_REPLY = "Your entry is saved, but I couldn't write a reply just now."
+
+SOMEONE_ELSE = "Part of this sounds like someone else's medicine, so I didn't mark that. If I'm wrong, please mark the dose yourself."
 
 KNOWN_EVENTS = {"doctor_visit", "measurement", "note", "question", "safety_incident"}
 
@@ -86,7 +89,11 @@ class GuardianAgent:
             out = await asyncio.to_thread(self._save, message, entities, level, danger)
         except Exception:
             logger.exception("Could not save the entries of a message")
-            return self._outcome("not_saved", level, danger, message=message, told=told)
+            try:
+                await asyncio.to_thread(self._mark_unread, message)
+            except Exception:
+                return self._outcome("not_saved", level, danger, message=message, told=told)
+            return self._outcome("unread", level, danger, message=message, told=told)
         # The AI's reading can raise the level, never lower it.
         if out["level"] in ("high", "critical") and (not danger or out["level"] != danger.level) and out["concern"]:
             told = await self._alert(message, out["level"], out["concern"]) or told
@@ -112,12 +119,14 @@ class GuardianAgent:
 
     def _outcome(self, status: str, level: str, danger, message: Optional[Dict] = None, **more) -> Dict[str, Any]:
         return {"status": status, "level": level, "danger": danger, "message": message, "entities": {}, "logged": [], "saved": [],
-                "unclear": [], "unknown": [], "questions": [], "alerts": [], "side_effects": [], "medications": [], "conditions": [],
+                "unclear": [], "unknown": [], "questions": [], "others": [], "alerts": [], "side_effects": [], "medications": [], "conditions": [],
                 "concern": "", "told": "", **more}
 
     def _mark_unread(self, message: Dict) -> None:
+        """Kept, and tried again later by the bot. Counting the try comes first, so trying ends one day."""
         self.care.store.update("Message", message["id"], {
             "state": "unread", "attempts": message.get("attempts", 0) + 1, "tried_at": D.to_utc_text(self.care.now())})
+        self.care.clear_entries(message)
         patient = self.care.store.patient(message["patient_id"]) or {"id": message["patient_id"]}
         self.care.log_event(patient, "unread_message", message["text"], message["by"], message_id=message["id"],
                             entry_id=f"unread:{message['id']}", at=D.from_text(message["at"]))
@@ -130,7 +139,7 @@ class GuardianAgent:
         meds = care.store.medicines(patient["id"])
         said_at = D.from_text(message["at"])
         out = self._outcome("saved", level, danger, message=message, entities=entities)
-        care.store.remove_entry(patient["id"], f"unread:{mid}")
+        care.clear_entries(message)
 
         def saved(kind: str, words: str):
             out["logged"].append(f"{kind}: {words}")
@@ -175,31 +184,39 @@ class GuardianAgent:
         return out
 
     def _save_medicine(self, patient, meds, medicine, by, mid, channel, out, saved, said_at) -> None:
-        care, name, action = self.care, medicine.get("name") or "", medicine.get("action")
-        if action in ("took", "missed", "forgot"):
+        care, name, action, when = self.care, medicine.get("name") or "", medicine.get("action"), medicine.get("when") or "today"
+        today = local_day(care.now(), care.tz(patient))
+        if not D.about_patient(patient, by, medicine.get("person") or "not_said"):
+            out["others"].append(name)
+            return
+        if action in ("took", "missed", "forgot") and when != "other":
             status = D.TAKEN if action == "took" else D.SKIPPED
-            matches = care.match(patient, name)
-            if len(matches) == 1:
-                dose = care.set_status(matches[0]["id"], status, by, channel, mid)
-                saved("medication event", f"{dose['label']} {dose['time']}" + ("" if status == D.TAKEN else " skipped"))
+            matches = care.match(patient, name, said_at, when == "yesterday", mid)
+            still_open = [d for d in matches if d["status"] in D.UNANSWERED]
+            if len(matches) == 1 and (still_open or matches[0]["status"] == status):
+                dose = care.set_status(matches[0]["id"], status, by, channel, mid, said_at)
+                saved("medication event", f"{dose['label']} {dose['time']}{D.day_words(dose['date'], today)}" + ("" if status == D.TAKEN else " skipped"))
                 return
-            if matches:
-                out["unclear"].append({"said": name, "status": status, "times": [d["time"] for d in matches], "dose_ids": [d["id"] for d in matches],
-                                       "labels": [d["label"] for d in matches]})
-                return
+            if len(matches) > 1 and still_open:
+                days = [D.day_words(d["date"], today) for d in still_open]
+                out["unclear"].append({"said": name, "status": status, "times": [d["time"] for d in still_open], "dose_ids": [d["id"] for d in still_open],
+                                       "labels": [d["label"] for d in still_open], "days": days})
+                if channel == "telegram" or not any(days):
+                    return  # the person can choose: buttons in the bot, the Today screen in the web app
         known = next((m for m in meds if D.same_medicine(name, m)), None)
         if not known:
             if not D.is_generic(name):
                 care.log_event(patient, "note", f"Mentioned {name}, which is not on the medicine list", by, message_id=mid, at=said_at)
                 out["unknown"].append(name)
             return
-        if action == "took" and known.get("repeat") == "as_needed":
+        if action == "took" and known.get("repeat") == "as_needed" and when == "today":
             care.log_event(patient, "medication_taken", f"Took {D.label(known)}", by, metadata={"medication": known["name"]}, message_id=mid, at=said_at)
             saved("medication event", D.label(known))
             return
         words = {"took": "Said they took", "missed": "Said they missed", "forgot": "Said they forgot"}.get(action, "Mentioned")
-        care.log_event(patient, "medication_mentioned", f"{words} {D.label(known)}", by, metadata={"medication": known["name"]}, message_id=mid, at=said_at)
-        saved("note", f"{words.lower()} {D.label(known)}")
+        day = {"yesterday": " yesterday", "other": " on another day"}.get(when, "") if words != "Mentioned" else ""
+        care.log_event(patient, "medication_mentioned", f"{words} {D.label(known)}{day}", by, metadata={"medication": known["name"]}, message_id=mid, at=said_at)
+        saved("note", f"{words.lower()} {D.label(known)}{day}")
 
     def _conditions(self, patient_id: str) -> List[Dict]:
         neo4j = getattr(self.care.store, "neo4j", None)
@@ -237,8 +254,11 @@ class GuardianAgent:
             yield {"type": "content", "data": UNREAD}
             return
         for item in out["unclear"]:
-            yield {"type": "notice", "data": {"text": f"I didn't mark {item['said'] or 'the medicines'}: more than one dose could match "
-                                                      f"({', '.join(item['times'])}). Please mark the right one on the Today screen."}}
+            doses = ", ".join(f"{time}{day}" for time, day in zip(item["times"], item["days"]))
+            then = "I kept a note instead." if any(item["days"]) else "Please mark the right one on the Today screen."
+            yield {"type": "notice", "data": {"text": f"I didn't mark {item['said'] or 'the medicines'}: I can't tell which dose you mean ({doses}). {then}"}}
+        if out["others"]:
+            yield {"type": "notice", "data": {"text": SOMEONE_ELSE}}
         for name in out["unknown"]:
             yield {"type": "notice", "data": {"text": f"{name} is not on the medicine list, so I saved this as a note."}}
         if danger and danger.category == "suicide":

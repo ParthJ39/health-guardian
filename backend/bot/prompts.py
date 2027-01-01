@@ -157,9 +157,12 @@ class Prompts:
         return (T.confirm_list(self.store.patient(prompt["patient_id"]), self.contacts.get(prompt["contact_id"]), items),
                 [[b(T.B_RIGHT, "right")], [b(T.B_WRONG, "wrong")]])
 
+    def _today(self, prompt: Dict) -> str:
+        return local_day(self.care.now(), self.care.tz(self.store.patient(prompt["patient_id"])))
+
     def _render_which(self, prompt: Dict) -> Tuple[str, List]:
-        doses = self._doses(prompt)
-        return T.which(prompt["status"]), [[self._b(prompt, T.dose_button(d), "it", i)] for i, d in enumerate(doses)] + [
+        doses, today = self._doses(prompt), self._today(prompt)
+        return T.which(prompt["status"]), [[self._b(prompt, T.dose_button(d, today), "it", i)] for i, d in enumerate(doses)] + [
             [self._b(prompt, T.B_ALL_OF_THEM, "all"), self._b(prompt, T.B_NONE, "none")]]
 
     def _render_consent(self, prompt: Dict) -> Tuple[str, List]:
@@ -279,7 +282,7 @@ class Prompts:
             return self._finish(prompt, "All right, I haven't marked any.")
         for d in chosen:
             self.care.set_status(d["id"], prompt["status"], contact["name"], CHANNEL, prompt["message_id"])
-        words = [f"{T.dose_button(d)} {T.WORD[prompt['status']]}" for d in chosen]
+        words = [f"{T.dose_button(d, self._today(prompt))} {T.WORD[prompt['status']]}" for d in chosen]
         return self._finish(prompt, T.saved(words), [[(T.B_THATS_WRONG, f"w:{prompt['message_id']}")]])
 
     def _tap_consent(self, prompt: Dict, contact: Dict, action: str, index: int) -> str:

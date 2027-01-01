@@ -218,6 +218,7 @@ NOT_SAVED = "Sorry, I could not save that. Please try again in a few minutes."
 UNREAD = "I've kept your message, but couldn't read it just now. I'll try again and tell you."
 UNREADABLE = "I still could not read this message, so nothing was filled in from it:\n“{text}”\nPlease write it another way."
 QUESTION = "I can't answer health questions. Please ask the doctor. I've saved your question for the next visit."
+SOMEONE_ELSE = "Part of this sounds like someone else's medicine, so I didn't mark that."
 NOTE = "Thank you. I've kept that."
 UNDONE = "Removed. Please tell me again what happened."
 ALREADY_UNDONE = "That was already removed."
@@ -240,8 +241,8 @@ def which(status: str) -> str:
     return "Which one was taken?" if status == D.TAKEN else "Which one was not taken?"
 
 
-def dose_button(dose: Dict) -> str:
-    return f"{dose['label']}, {dose['time']}"
+def dose_button(dose: Dict, today: str) -> str:
+    return f"{dose['label']}, {dose['time']}{D.day_words(dose['date'], today)}"
 
 
 PICK_FIRST = "Tap the wrong ones first."

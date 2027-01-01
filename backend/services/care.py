@@ -9,7 +9,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from backend.config import get_settings
 from backend.core import doses as D
-from backend.core.clock import from_text, local_day, local_text, to_utc_text, utcnow
+from backend.core.clock import day_before, from_text, local_day, local_text, to_utc_text, utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -80,8 +80,12 @@ class CareService:
         found = self.store.find("Dose", since=("date", first_day), patient_id=patient["id"])
         return sorted((d for d in found if d["date"] <= last_day), key=lambda d: (d["due"], d["medicine"]))
 
-    def set_status(self, dose_id: str, status: str, by: str = "", channel: str = "web", message_id: str = "") -> Optional[Dict]:
-        """The one function that changes a dose. Safe to call twice: the second call changes nothing."""
+    def set_status(self, dose_id: str, status: str, by: str = "", channel: str = "web", message_id: str = "",
+                   at: Optional[datetime] = None) -> Optional[Dict]:
+        """The one function that changes a dose. Safe to call twice: the second call changes nothing.
+
+        `at` is when the person said it, if that was earlier. The dose and its feed line are saved together or not at all.
+        """
         if status not in D.STATUSES:
             raise ValueError(f"Unknown dose status: {status}")
         with self.lock:
@@ -89,21 +93,21 @@ class CareService:
             if not dose:
                 return None
             before = dose["status"]
-            if before == status and (status not in D.ANSWERS or dose.get("by") == by):
+            if before == status:  # already answered this way, maybe by someone else: keep who said it first
+                if status in D.ANSWERS and not self.store.entries(dose["patient_id"], id=f"dose:{dose_id}"):
+                    self.store.save_dose(dose, self._dose_entry(dose, from_text(dose["answered_at"])))
                 return dose
-            if before == status and status in D.ANSWERS:
-                return dose  # already answered the same way by someone else: keep who said it first
-            now = self.now()
+            now = at or self.now()
             history = json.loads(dose.get("history") or "[]")
             if before != D.WAITING:
                 history.append({"status": before, "by": dose.get("by", ""), "at": dose.get("answered_at", ""), "changed_by": by,
-                                "changed_at": to_utc_text(now)})
+                                "changed_at": to_utc_text(self.now())})
             answered = status in D.ANSWERS
-            dose = self.store.update("Dose", dose_id, {
-                "status": status, "by": by if answered else "", "answered_at": to_utc_text(now) if answered else "",
+            dose = {
+                **dose, "status": status, "by": by if answered else "", "answered_at": to_utc_text(now) if answered else "",
                 "channel": channel, "history": json.dumps(history), "next_at": "", "message_id": message_id,
-            })
-            self._write_dose_event(dose, now)
+            }
+            self.store.save_dose(dose, self._dose_entry(dose, now))
         for listener in self.on_dose_change:
             try:
                 listener(dose, before)
@@ -111,25 +115,30 @@ class CareService:
                 logger.exception("A dose was saved, but telling the rest of the app failed")
         return dose
 
-    def _write_dose_event(self, dose: Dict, now: datetime) -> None:
-        """One feed line per dose: a corrected answer replaces the old one."""
-        entry_id = f"dose:{dose['id']}"
+    def _dose_entry(self, dose: Dict, at: datetime) -> Optional[Dict]:
+        """One feed line per dose: a corrected answer replaces the old one. None: this status has no line."""
         status = dose["status"]
         if status in (D.WAITING, D.NOT_ASKED):
-            self.store.remove_entry(dose["patient_id"], entry_id)
-            return
+            return None
         tz = self.tz(self.store.patient(dose["patient_id"]) or {})
-        self.store.put_entry("Event", dose["patient_id"], {
-            "id": entry_id, "type": EVENT_TYPE[status], "description": EVENT_WORDS[status].format(m=dose["label"]),
-            "timestamp": local_text(now, tz), "alert_level": "low", "logged_by": dose.get("by") or "", "dose_id": dose["id"],
+        return {
+            "id": f"dose:{dose['id']}", "type": EVENT_TYPE[status], "description": EVENT_WORDS[status].format(m=dose["label"]),
+            "timestamp": local_text(at, tz), "alert_level": "low", "logged_by": dose.get("by") or "", "dose_id": dose["id"],
             "message_id": dose.get("message_id") or "",
             "metadata": {"medication": dose["medicine"], "scheduled": dose["time"], "date": dose["date"], "status": status},
-        })
+        }
 
-    def match(self, patient: Dict, said: str) -> List[Dict]:
-        """Unanswered doses that `said` could mean. Exactly one is safe to act on; more must be asked about."""
-        meds = {m["name"]: m for m in self.store.medicines(patient["id"])}
-        found = D.candidates(self.sync_doses(patient), self.now())
+    def match(self, patient: Dict, said: str, at: Optional[datetime] = None, yesterday: bool = False, message_id: str = "") -> List[Dict]:
+        """Doses that `said` could mean, open when it was said. Exactly one is safe to act on; more must be asked about.
+
+        `at` is when the message was written: one that is read late is still about the day it was written.
+        """
+        meds, at, doses = {m["name"]: m for m in self.store.medicines(patient["id"])}, at or self.now(), self.sync_doses(patient)
+        if yesterday:
+            day = day_before(local_day(at, self.tz(patient)))
+            found = sorted((d for d in doses if d["date"] == day and D.was_open(d, at, message_id)), key=lambda d: d["due"])
+        else:
+            found = D.candidates(doses, at, message_id)
         if D.is_generic(said):
             return found
         return [d for d in found if D.same_medicine(said, {**meds.get(d["medicine"], {}), "medicine": d["medicine"]})]
@@ -224,11 +233,15 @@ class CareService:
 
     # ---------- messages and entries ----------
 
-    def keep_message(self, patient_id: str, text: str, by: str, channel: str, external_id: str = "") -> Optional[Dict]:
-        """Save exactly what was said, before anyone tries to understand it. None if it was already kept."""
+    def keep_message(self, patient_id: str, text: str, by: str, channel: str, external_id: str = "",
+                     at: Optional[datetime] = None) -> Optional[Dict]:
+        """Save exactly what was said, before anyone tries to understand it. None if it was already kept.
+
+        `at` is when it was written, if it reached us later.
+        """
         message = {
             "id": f"tg:{external_id}" if external_id else new_id(), "patient_id": patient_id, "text": text, "by": by or "",
-            "channel": channel, "at": to_utc_text(self.now()), "state": "saved", "attempts": 0,
+            "channel": channel, "at": to_utc_text(min(at or self.now(), self.now())), "state": "saved", "attempts": 0,
         }
         return message if self.store.create("Message", message) else None
 
@@ -249,6 +262,12 @@ class CareService:
             "timestamp": local_text(at or self.now(), self.tz(patient)), "logged_by": by or "", "message_id": message_id,
         })
         return entry_id
+
+    def clear_entries(self, message: Dict) -> None:
+        """Before reading a message again: drop what an earlier, failed try left behind. Doses keep their own line."""
+        for entry in self.store.entries(message["patient_id"], message_id=message["id"]):
+            if not entry.get("dose_id"):
+                self.store.remove_entry(message["patient_id"], entry["id"])
 
     def undo_message(self, message_id: str, by: str) -> bool:
         """'That's wrong': remove what a message created, reopen doses it answered, keep the words."""
