@@ -1,7 +1,6 @@
 # Core Framework
 fastapi
 uvicorn
-streamlit
 python-dotenv
 
 # LLM
@@ -13,16 +12,6 @@ neo4j
 # Data Processing
 pydantic
 pydantic-settings
-pandas
-numpy
-
-# Media Processing
-pillow
-
-# Visualization
-plotly
-networkx
-matplotlib
 
 # Report Generation
 reportlab

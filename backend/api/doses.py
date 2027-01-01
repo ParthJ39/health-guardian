@@ -64,12 +64,3 @@ def log_medication_taken(patient_id: str, medication_name: str, scheduled: Optio
     else:
         care.log_event(patient, "medication_taken", f"Took {D.label(med)}", logged_by or "", metadata={"medication": medication_name})
     return {"status": "success", "message": f"Logged {medication_name} as taken"}
-
-
-@router.get("/patient/{patient_id}/medications/adherence/today")
-def get_todays_adherence(patient_id: str):
-    """Names of medicines with a dose taken today. Kept for the old Streamlit app; use /doses instead."""
-    care, patient = get_care(), _patient(patient_id)
-    today = local_day(utcnow(), care.tz(patient))
-    taken = {d["medicine"] for d in care.doses_between(patient, today, today) if d["status"] == D.TAKEN}
-    return {"status": "success", "medications_taken_today": sorted(taken)}

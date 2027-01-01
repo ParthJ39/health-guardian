@@ -65,6 +65,8 @@ Exactly what someone wrote, kept before anyone tries to understand it. `state` i
 
 ## Bot records
 
+For the Telegram reminders, which are in development and off by default.
+
 | Record | What it holds |
 |---|---|
 | `Contact` | One person connected to one patient: `state`, `chat` (their Telegram chat), `updates` (`summary`, `hour`, `none`), `off` (the patient turned them off), `agreed_at`. A link's code is stored only as a hash |

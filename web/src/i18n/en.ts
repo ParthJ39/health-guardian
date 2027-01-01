@@ -380,7 +380,7 @@ export const en = {
   'rx.saved.done': 'Done',
   'connect.title': 'Telegram reminders',
   'connect.hint': 'Reminders and family updates arrive as Telegram messages. Make a link for each person and send it to them. {name} can see who is connected and turn anyone off.',
-  'connect.off': 'The bot is not set up yet. Add TELEGRAM_BOT_TOKEN to the .env file and restart the backend. The ReadMe has the steps.',
+  'connect.off': 'Telegram reminders are still in development, and are off. Everything else works without them.',
   'connect.to': 'Who gets the medicine reminders',
   'connect.to.hint': 'One person: the patient, or someone who lives with them. A new person checks the medicine list before reminders start.',
   'connect.link': 'Make a link',

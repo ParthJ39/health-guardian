@@ -68,6 +68,8 @@ Only show "saved" when `status` is `saved`. `POST /api/chat` does the same in on
 
 ## The bot
 
+Telegram reminders are in development and off by default.
+
 | Route | Does |
 |---|---|
 | `GET /api/patient/{id}/contacts` | `enabled`, `reminders_to`, and each person's `state`: `none`, `invited`, `pending`, `active`, `stopped`, `blocked` |

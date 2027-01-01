@@ -3,7 +3,7 @@ FastAPI main application for Family Health Guardian.
 Defines all REST API endpoints and WebSocket connections.
 """
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, UploadFile, File
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from typing import Optional, List
 import asyncio
@@ -303,39 +303,6 @@ def get_timeline(patient_id: str, days: int = 30):
         "patient_id": patient_id,
         "timeline": timeline,
         "count": len(timeline)
-    }
-
-
-# ==================== UPLOAD ENDPOINT ====================
-
-@app.post("/api/upload/prescription")
-async def upload_prescription(file: UploadFile = File(...)):
-    """Upload and process a prescription image.
-    
-    Args:
-        file: Uploaded image file
-        
-    Returns:
-        Extracted prescription data
-    """
-    # Validate file type
-    if not file.content_type.startswith("image/"):
-        raise HTTPException(status_code=400, detail="File must be an image")
-    
-    # Read file bytes
-    image_bytes = await file.read()
-    
-    # Process with LLM
-    try:
-        prescription_data = await llm_service.process_image(image_bytes, file.content_type)
-    except Exception as e:
-        logger.error(f"Prescription reading failed: {e}")
-        raise HTTPException(status_code=502, detail="Could not read the prescription image")
-    
-    return {
-        "status": "success",
-        "filename": file.filename,
-        "prescription_data": prescription_data
     }
 
 

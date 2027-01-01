@@ -12,7 +12,6 @@ flowchart LR
   subgraph B[One backend program · backend/]
     API[API routes<br/>backend/api, main.py]
     AG[Message pipeline<br/>backend/agents]
-    BOT[Reminder bot<br/>backend/bot]
     CARE[Care service<br/>backend/services/care.py]
     CORE[Plain rules<br/>backend/core]
   end
@@ -20,11 +19,6 @@ flowchart LR
   P --> W
   API --> AG
   API --> CARE
-  BOT --> AG
-  BOT --> CARE
-  P <-->|messages and taps| T[Telegram]
-  F <--> T
-  BOT -->|fetches, never receives| T
   AG --> CARE
   AG --> CORE
   CARE --> CORE
@@ -37,12 +31,12 @@ flowchart LR
 | Part | Job | Rule |
 |---|---|---|
 | `backend/core/` | Danger words, when doses are due, which dose a message means | Plain functions. No database, network or AI, so every rule can be tested alone |
-| `backend/services/care.py` | **The only way to change a dose or log an entry** | Web, chat and bot all call it, so they cannot disagree |
+| `backend/services/care.py` | **The only way to change a dose or log an entry** | Everything else calls it, so no two parts can disagree |
 | `backend/services/care_store.py` | Neo4j reads and writes | Small set of general operations, with an in-memory twin for tests |
 | `backend/services/neo4j_service.py` | Patients, medicines, conditions, timeline | |
 | `backend/agents/guardian_agent.py` | One path for every message | Never raises; its status says what happened |
 | `backend/services/llm_service.py` | All OpenAI calls | Nothing clinical is decided here |
-| `backend/bot/` | Reminders, family messages, typed messages | Only `channel.py` knows about Telegram |
+| `backend/bot/` | Telegram reminders. **In development**, and off by default | Only `channel.py` knows about Telegram |
 | `backend/services/trail.py`, `backend/core/trail.py` | Prescriptions and the questions for the doctor | Shows differences, never says who is right |
 | `web/src/lib/care.ts` | What the Today screen shows and flags | Every flag can be explained in one sentence |
 
@@ -65,18 +59,6 @@ flowchart TD
 Questions for the doctor take a different path, with no AI: plain rules in `backend/core/trail.py` compare the saved
 prescriptions with what is really taken.
 
-## The bot's threads
-
-| Thread | Does |
-|---|---|
-| Listen | Waits for messages and taps from Telegram and handles them |
-| Clock | Every 30 seconds: reminders, retries, the evening summary |
-| Reading | Messages that need the AI, in order |
-| Edits | Updates open messages after a change in the web app |
-
-None of them is the server's own loop, so a slow AI reply never delays a reminder. The backend asks Telegram for messages;
-nothing connects inwards, so it can stay on `127.0.0.1`.
-
 ## Time
 
 Everything is on **the patient's clock**, because the person reading may live abroad.
@@ -93,5 +75,4 @@ Everything is on **the patient's clock**, because the person reading may live ab
 | OpenAI | The message is kept and marked "not read". Danger words still work. |
 | Reading a prescription photo | They are asked to type it in. Nothing is saved from a failed read. |
 | Neo4j | "Your message was not saved." Danger words still work. |
-| Telegram | Reminders are tried for an hour, then the dose is "not asked". Alerts are tried for 10 minutes, then the sender is told. |
 | The backend | The web app says it cannot reach it, and keeps the typed text. |
